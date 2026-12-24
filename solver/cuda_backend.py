@@ -1,0 +1,1187 @@
+"""Native CUDA combat search. Python transfers data and formats the device's decision."""
+import ctypes as C
+import functools
+import hashlib
+import json
+import os
+import time
+from collections import deque
+from pathlib import Path
+
+from enemy_ai import TILES as ENEMY_TILES, make_attack
+from rules import Attack, state_from_log, unmodeled_content
+
+
+class CudaUnavailable(RuntimeError):
+    pass
+
+
+class UnsupportedBoard(ValueError):
+    pass
+
+
+DEPTH, CELLS, UNITS, TILES, RANGE, ARENA_EFFECTS, STACK = 16, 12, 13, 10, 24, 16, 3
+STANDARD_DEPTH = 10
+AUTO_BUDGETS = (3600,)
+ACTION_CAP = 2 * DEPTH
+FAST_DEPTH = 12
+FAST_BUDGET = 800
+LEGACY_STANDARD_DEPTHS = (12, 16)
+MANUAL_BUDGET = 5000
+# Matches the compiled CUDA Output.plans capacity (LIMIT in cuda_search.cu).
+PLAN_CAPACITY = 5000
+VERSION = "CUDA 8.2.1"
+HASH_SIZE = 16384
+MAX_FIRST = 4 + TILES * (STACK + 1) + TILES * (TILES - 1) ** 2
+POTION_ARMS = 9
+DICE_OUTCOME_LIMIT = 1024
+REVIVAL_RISK, UNKNOWN_RISK = 1024, 4096
+I, P, D, N = C.c_int32, C.c_void_p, C.c_uint64, C.c_size_t
+
+
+def integers(names):
+    return [(name, I) for name in names.split()]
+
+
+class AttackDef(C.Structure):
+    _fields_ = integers("kind value first direction effect target count") + [("offsets", I * RANGE)]
+
+
+class Shot(C.Structure):
+    _fields_ = integers("id value target effect")
+
+
+class Tile(C.Structure):
+    _fields_ = [("shot", Shot)] + integers("charge cooldown free_play base")
+
+
+class Unit(C.Structure):
+    _fields_ = integers("kind cell facing hp maximum flags action shield curse poison ice count next last ai_wait ai_full moved "
+                        "first_turn pattern previous_pattern ai_count ai_act ai_flag phase retaliation retaliation_effect "
+                        "stun burn blind guard counter counter_effect") + [
+        ("queue", Shot * STACK)
+    ]
+
+
+class Trap(C.Structure):
+    _fields_ = integers("cell damage effect caltrop")
+
+
+class Hazard(C.Structure):
+    _fields_ = integers("damage heals_boss count effect arrows") + [("groups", D * CELLS)]
+
+
+class Board(C.Structure):
+    _fields_ = [("units", Unit * UNITS), ("tiles", Tile * TILES), ("traps", Trap * ARENA_EFFECTS),
+                ("hazards", Hazard * ARENA_EFFECTS)] + integers("count cells tiles_count queued") + [
+        ("queue", I * STACK)
+    ] + integers("special swap_charge swap_cooldown two_way shadow wave held last won wave_landed boosted potions "
+                 "trap_count hazard_count lights lights_guessed previous_hp invalid free_flip_used feather coins scenario chance_count chance_span first_span unknown") + [
+        ("stock", I * 9), ("drops", I * 48)
+    ] + integers("drop_count bag_slots bag_count collected picked_mask uncertain_loot "
+                 "first_item first_cell acquired_value opened_slot spent_value trade consumptions smoke_mask statue_mode statue_space")
+
+
+STANDARD = ("Unknown", "Katana", "Spear", "Swirl", "Arrow", "Volley", "Charge", "GrapplingHook", "Shuriken",
+            "SmokeBomb", "Curse", "Summon", "EarthImpale", "Dash", "DragonPunch", "BackCharge", "Shield",
+            "ShieldAllied", "CopycatMirror", "UnknownCopy", "BossSwap", "CorruptedExplosion", "OriginOfSymmetry",
+            "TwinTessen", "TurnAround", "MeteorHammer", "SwapToss", "Barricade", "BladeOfPatience", "Mirror",
+            "Bomb", "CorruptedWaveL2R", "CorruptedWaveR2L", "Maku", "CorruptedBarrage", "Nagiboku",
+            "TaintedTriad", "CorruptedPulse", "Tetsubo", "TwinFrontalDraw", "ShadowDash")
+
+
+class Input(C.Structure):
+    _fields_ = [("board", Board), ("defs", AttackDef * 96), ("standard", I * len(STANDARD)), ("kinds", I * 96)] + integers(
+        "sniper close backstab mono dynamic friendly collision swap_damage swap_poison reactive triple recharge kobushi "
+        "chilling_combo curse_combo curse_swap free_flip overflow_guard central chilling_blood iron_skin karma mindfulness")
+
+
+class MoveCode(C.Structure):
+    _fields_ = integers("kind a b c")
+
+
+class Plan(C.Structure):
+    _fields_ = [("actions", MoveCode * ACTION_CAP)] + integers(
+        "length potion lost first_lost clear alive score shield_breaks first_shield_breaks revived root "
+        "special_steps progress first_progress continued statue_value statue_fell "
+        "hits first_hits turns uses split span horizon boundary model_unknown urgent readiness complete samples scenario_index "
+        "collected pickup_mask pickup_at pickup_cell pickup_type secondary secondary_at trade stock_gain first_pickups potion_healing") + [("before", C.c_ubyte * ACTION_CAP)]
+
+    def remaining(self, played):
+        remaining = Plan()
+        remaining.length = max(0, (self.split or self.length) - played)
+        for i in range(remaining.length):
+            remaining.actions[i] = self.actions[i + played]
+            if i:
+                remaining.before[i] = self.before[i + played]
+            else:
+                # One observed move or one observed opening use has been consumed.
+                remaining.potion = self.before[played] & 15
+        return remaining
+
+    def consumables(self):
+        events = []
+        if self.potion:
+            events.append({"potion": POTION[self.potion], "beforeAction": 1 if self.length else None,
+                           "source": "held", "commitNow": True})
+        for i, code in enumerate(self.before[:self.length]):
+            if code:
+                events.append({"potion": POTION[code & 15], "beforeAction": i + 1,
+                               "source": "projectedPickup" if code & 16 else "held", "commitNow": False})
+        return events
+
+
+class DeviceRequest(C.Structure):
+    _fields_ = [("data", Input), ("hint", Plan)] + integers(
+        "depth budget fast force_progress seq turn room prev_action reset held_count")
+
+
+class Opening(C.Structure):
+    _fields_ = [("first", MoveCode), ("seconds", I)]
+
+
+class Openings(C.Structure):
+    _fields_ = [("items", Opening * MAX_FIRST)] + integers("count pairs")
+
+
+class RiskReport(C.Structure):
+    _fields_ = integers(
+        "cause roots attempts completed depth kept discarded uncertain improved "
+        "initial_alive initial_hits initial_lost initial_shields initial_revived initial_uses "
+        "initial_first_lost initial_first_shields wait_lost wait_shields peak paired width replayed")
+
+
+class SearchReport(C.Structure):
+    _fields_ = [("best", Plan)] + integers(
+        "count full clear dead first_available first_covered pairs_available pairs_covered potions_covered "
+        "dice_baseline dice_outcomes dice_checked dice_worst "
+        "budget attempts duplicates transitions primary siblings review extension bundles deferred finalists rechecked compared_depth peak_depth roots_truncated beam_promotions incomplete repeated dice_trials first_candidates second_candidates discarded staged safe_groups min_reviews max_reviews") + [("runner", Plan), ("risk", RiskReport)]
+
+
+class Output(C.Structure):
+    _anonymous_ = ("report",)
+    _fields_ = [("report", SearchReport), ("plans", Plan * PLAN_CAPACITY), ("table", I * HASH_SIZE),
+                ("pair_table", I * HASH_SIZE), ("roots_seen", I * (MAX_FIRST * POTION_ARMS))]
+
+
+class Events(C.Structure):
+    _fields_ = integers("lost damage kills shields exact streak heal wasted reload pending_ice pending_curse ice_picks "
+                        "curse_picks shield_breaks revived hero_tile special_used attack_id blocked hits")
+
+
+MOVE = ("Wait", "MoveLeft", "MoveRight", "Flip", "PlayTile", "Attack", "FlipLeft", "FlipRight")
+KIND = ("Hero", "Ashigaru", "YariMaster", "Guardian", "TwinTachi", "Archer", "Sniper", "Charger", "Strider",
+        "Grappler", "ShadowDasher", "BlightCharger", "Shinobi", "Warden", "Summoner", "Barricade", "DaisukeBoss",
+        "IwaoBoss", "ReiBoss", "Thorns", "CorruptedProgeny", "Shielder", "Kabukai", "Swapper", "ShogunSummoner",
+        "KowaBoss", "StatueBoss", "TwinMainBoss", "TwinSideBoss", "FumikoBoss", "BaruBoss", "IeyasuBoss",
+        "HideyoshiBoss", "NobunagaBoss", "SatoBoss", "ShogunPhase1Boss", "ShogunPhase2Boss", "CorruptedSoulBoss")
+SPECIAL = ("SwapSpecialMove", "PushSpecialMove", "ThrowSpecialMove", "PhaseSpecialMove", "SwapTossSpecialMove",
+           "SharpTurnSpecialMove", "NarutoLeapSpecialMove", "NoSpecialMove")
+SPECIAL_LABEL = ("Swap", "Push", "Throw", "Phase", "Swap Toss", "Sharp Turn", "Crashing Leap", "None")
+POTION = (None, "Edamame", "CoolUp", "MassPoison", "MassCurse", "Shield", "RainOfMirrors", "MassIce", "D6")
+DICE = POTION.index("D6")
+EFFECT = ("None", "Curse", "Poison", "Ice", "DoubleStrike", "PerfectStrike", "Shockwave", "1702001")
+OBSERVED_SKILLS = {"RogueRetail", "ComboBoon", "ComboDeal", "OddCurse", "SeiryuScale"}
+CUDA_SKILLS = OBSERVED_SKILLS | {"CursingMove", "TwoFacedDancer", "OverflowGuard", "CentralDominion",
+                                "ChillingBlood", "FenghuangFeather", "IronSkin", "Karma", "Mindfulness"}
+ATTACK_KIND = {
+    "Unknown": 0, "UnknownCopy": 0, "Charge": 2, "BackCharge": 3, "Dash": 4, "ShadowDash": 5, "BackShadowDash": 6,
+    "MeteorHammer": 7, "SmokeBomb": 8, "BackSmokeBomb": 8, "Bo": 9, "ShadowKama": 10, "TurnAround": 11, "Sai": 12,
+    "Crossbow": 13, "BladeOfPatience": 14, "Lightning": 15, "ScarStrike": 16, "BlazingSuisei": 17, "Mirror": 18,
+    "OriginOfSymmetry": 19, "SwapToss": 20, "GrapplingHook": 21, "Curse": 22, "Summon": 23, "Shield": 24,
+    "Barricade": 25, "DragonPunch": 26, "Tanegashima": 27, "TwinTessen": 28, "Hookblade": 29, "Kunai": 30,
+    "SignatureMove": 31, "Trap": 32, "Bomb": 33, "ShieldAllied": 34, "BossSwap": 35, "CopycatMirror": 36,
+    "Maku": 37, "CorruptedWaveL2R": 38, "CorruptedWaveR2L": 39, "CorruptedBarrage": 40, "CorruptedExplosion": 41,
+    "Nagiboku": 42, "Chakram": 43, "KiPush": 44, "Mon": 45, "Thorns": 46, "TaintedTriad": 47, "CorruptedPulse": 48,
+    "TwinFrontalDraw": 49,
+}
+ATTACK_KIND.update(dict.fromkeys(
+    ("Arrow", "BackStrike", "EarthImpale", "Katana", "Shuriken", "Spear", "Swirl", "Tetsubo", "Volley"), 1))
+
+# The logger serializes modded AttackEnum values as decimal strings. Keep these
+# names intact in the reply so the game can identify the queued tile.
+EXPANDED_WEAPONS = (
+    "Jitte", "Kusarigama", "Tonfa", "Nunchaku", "Otsuchi", "Fukiya", "Ozutsu",
+    "Jump", "Backstep", "PlayerBomb", "ShinobiAxe", "Throw", "Swap", "GaleSlash",
+    "PlayerBarricade", "Torch", "FrostShield", "SkyShot", "Makibishi", "Metsubushi",
+    "Claw", "CorruptedReach", "Backflip",
+)
+for offset, weapon in enumerate(EXPANDED_WEAPONS):
+    ATTACK_KIND[str(1701001 + offset)] = ATTACK_KIND[weapon] = 50 + offset
+
+
+def index_of(choices, value, label):
+    try:
+        return choices.index(value)
+    except ValueError as error:
+        raise UnsupportedBoard(f"{label} {value}") from error
+
+
+def encode(state, *, skills=None, coins=0, free_flip_used=False, retaliation=None):
+    """Encode observed inputs and attack templates, without predicting any moves on the host."""
+    enemies = state.enemies if state.soul is None else [*state.enemies, state.soul]
+    if not 1 <= state.cells <= CELLS or len(enemies) >= UNITS or len(state.tiles) > TILES:
+        raise UnsupportedBoard("board exceeds the CUDA model's capacity")
+    if len(state.traps) > ARENA_EFFECTS or len(state.hazards) > ARENA_EFFECTS:
+        raise UnsupportedBoard("too many active arena effects")
+
+    if state.lit_cells is not None and any(not 0 <= c < state.cells for c in state.lit_cells):
+        raise UnsupportedBoard("light outside the board")
+    if state.hero.hp <= 0 or state.hero.max_hp <= 0 or state.hero.hp > state.hero.max_hp:
+        raise UnsupportedBoard("invalid hero health")
+    skills = skills or {}
+    data = Input()
+    board = data.board
+    names, ids = {}, {}
+
+    def attack_id(a):
+        if a.target_cell is not None and not 0 <= a.target_cell < state.cells:
+            raise UnsupportedBoard("target outside the board")
+        if a.name not in ATTACK_KIND or len(a.range) > RANGE or a.value < 0:
+            raise UnsupportedBoard(f"attack {a.name}")
+        variant = (a.name, tuple(a.range), a.first_target, a.directional)
+        if variant in ids:
+            return ids[variant]
+        i = len(ids)
+        if i >= len(data.defs):
+            raise UnsupportedBoard("too many distinct attack definitions")
+        ids[variant] = i
+        data.kinds[i] = names.setdefault(a.name, len(names))
+        target = a.target_cell if a.target_cell is not None else -1
+        d = data.defs[i]
+        d.kind, d.value, d.first, d.direction = ATTACK_KIND[a.name], a.value, a.first_target, a.directional
+        d.effect, d.target, d.count = index_of(EFFECT, a.effect or "None", "tile effect"), target, len(a.range)
+        d.offsets[:len(a.range)] = a.range
+        return i
+
+    def base_attack(name):
+        if name in ENEMY_TILES:
+            return make_attack("", name, "None")
+        if name == "ShieldAllied":
+            return Attack(name, 0, list(range(1, 11)))
+        if name == "MeteorHammer":
+            return Attack(name, 2, [1, 2, 3], True)
+        if name == "Nagiboku":
+            return Attack(name, 2, [-2, -1, 1, 2])
+        if name == "TwinFrontalDraw":
+            return Attack(name, 4, [1, 2, 3])
+        return Attack(name if name in ("Unknown", "UnknownCopy") else "Unknown", 0, [])
+
+    def shot(a):
+        return Shot(attack_id(a), a.value, a.target_cell if a.target_cell is not None else -1,
+                    index_of(EFFECT, a.effect or "None", "tile effect"))
+
+    for i, name in enumerate(STANDARD):
+        data.standard[i] = attack_id(base_attack(name))
+    thorns = next((tile.attack for tile in state.tiles if tile.attack.name == "Thorns"), None)
+    retaliation = retaliation or {}
+    units = [state.hero, *enemies]
+    for i, a in enumerate(units):
+        if not 0 <= a.cell < state.cells or a.facing not in (-1, 1):
+            raise UnsupportedBoard("invalid unit position")
+        if i and (len(a.queue) > STACK or a.elite not in ("None", "Heavy", "Quick", "DoubleStrike", "ReactiveShield", "Corrupted")):
+            raise UnsupportedBoard(f"enemy trait {a.elite} or queue")
+        u = board.units[i]
+        player_wall = a.kind in ("1701015", "PlayerBarricade")
+        u.kind = index_of(KIND, "Barricade" if player_wall else a.kind, "enemy") if i else 0
+        u.cell, u.facing, u.hp, u.maximum = a.cell, a.facing, a.hp, a.max_hp
+        fixed = not a.movable or a.kind in ("StatueBoss", "Summoner", "ShogunSummoner")
+        u.flags = (fixed | (a.freezable << 1) | ((a.elite == "Quick") << 2) |
+                   ((a.elite == "ReactiveShield") << 3) | (a.inanimate << 4) | ((a.elite == "DoubleStrike") << 5) |
+                   ((i > 0 and a.kind.endswith("Boss")) << 6) | (a.corrupted << 7) |
+                   ((a.elite == "Corrupted") << 8) | (a.up << 9))
+        u.shield, u.curse, u.poison, u.ice = a.shield, a.curse, a.poison, a.ice
+        if player_wall:
+            u.flags = (u.flags & ~2) | 16 | 2048  # INANIMATE | PLAYER_WALL
+        u.first_turn = a.first_turn
+        if i:
+            u.action = index_of(MOVE, a.action, "intent")
+            if a.tile_to_play and a.tile_to_play not in ATTACK_KIND:
+                raise UnsupportedBoard(f"telegraphed tile {a.tile_to_play}")
+            u.count = len(a.queue)
+            u.next = attack_id(base_attack(a.tile_to_play)) if a.tile_to_play else -1
+            u.last = attack_id(base_attack(a.last_tile)) if a.last_tile else -1
+            u.ai_wait = a.ai_wait if a.ai_wait is not None else -1
+            u.ai_full = a.ai_wait_full if a.ai_wait_full is not None else -1
+            u.pattern = a.pattern if a.pattern is not None else -1
+            u.previous_pattern = a.prev_pattern if a.prev_pattern is not None else -1
+            u.ai_count = a.ai_count if a.ai_count is not None else -1
+            u.ai_act = a.ai_act if a.ai_act is not None else -1
+            u.ai_flag = int(a.ai_flag) if a.ai_flag is not None else -1
+            u.phase = a.phase or 0
+            u.queue[:u.count] = [shot(t) for t in a.queue]
+            if a.kind == "Thorns":
+                saved = retaliation.get(a.cell)
+                u.retaliation = max(0, saved["damage"]) if saved else thorns.value if thorns else 0
+                effect = saved["effect"] if saved else thorns.effect if thorns else "None"
+                u.retaliation_effect = index_of(EFFECT, effect or "None", "Thorns effect")
+    for i, t in enumerate(state.tiles):
+        base_value = t.base_value
+        if base_value is None:
+            base_value = 0 if t.attack.name == "Chakram" else 3
+            if ATTACK_KIND.get(t.attack.name, 0) >= 50:
+                base_value = t.attack.value
+        board.tiles[i] = Tile(shot(t.attack), t.charge, t.cooldown, t.free_play, base_value)
+        if t.attack.name in ("SmokeBomb","BackSmokeBomb"):
+            board.smoke_mask |= 1 << i
+    if len(state.queue_tiles) > STACK:
+        raise UnsupportedBoard("hero queue is too long")
+    indices = {id(t): i for i, t in enumerate(state.tiles)}
+    if len(indices)!=len(state.tiles) or len({id(t) for t in state.queue_tiles})!=len(state.queue_tiles):
+        raise UnsupportedBoard("duplicate tile object or queued tile")
+    if any(id(t) not in indices for t in state.queue_tiles):
+        raise UnsupportedBoard("missing queued tile")
+    board.queue[:len(state.queue_tiles)] = [indices[id(t)] for t in state.queue_tiles]
+    board.count, board.cells, board.tiles_count, board.queued = len(units), state.cells, len(state.tiles), len(state.queue_tiles)
+    board.special = index_of(SPECIAL, state.special, "special move")
+    board.swap_charge, board.swap_cooldown, board.two_way = state.swap_charge, state.swap_cooldown, state.two_way_swap
+    # The enabled flag is independent of charge. -1 disables even Signature Move,
+    # while keeping the hero's normal movement and Monk's ordinary kick available.
+    if not state.special_enabled or state.special == "NoSpecialMove":
+        board.two_way = -1
+    dash = state.hero.kind == "Shadow" or (
+        str(state.hero.kind) in ("1704002", "Naruto") and state.special == "PhaseSpecialMove")
+    board.shadow = dash if state.phase_dash is None else bool(state.phase_dash)
+    board.wave = 999 if state.turns_until_wave is None else state.turns_until_wave
+    # No hidden spawn contents are read. 0 = unblocked, negative = observed blocked,
+    # positive = a known threshold from a fixed encounter pattern.
+    board.held = (state.wave_held_at or 0) if state.wave_limit_known else -(state.wave_held_at or 0)
+    board.last, board.won = state.last_wave, state.fight_won
+    if state.sato_room:
+        board.units[0].flags |= 4096  # SATO_ROOM, including intermissions without the boss
+    board.trap_count, board.hazard_count = len(state.traps), len(state.hazards)
+    # Older loggers only report a generic trap. If there is a single trap
+    # type in the deck it identifies the source unambiguously.
+    deck = {tile.attack.name for tile in state.tiles}
+    caltrops_only = bool(deck & {"1701019", "Makibishi"}) and "Trap" not in deck
+    for i, t in enumerate(state.traps):
+        if not 0 <= t["cell"] < state.cells:
+            raise UnsupportedBoard("trap outside the board")
+        board.traps[i] = Trap(t["cell"], t["damage"], index_of(EFFECT, t["effect"] or "None", "trap effect"),
+                              2 if t.get("enemyOwned") else int(t.get("makibishi", caltrops_only)))
+    for i, h in enumerate(state.hazards):
+        groups = h["groups"]
+        if not groups or len(groups) > CELLS or any(len(cells) > CELLS or any(not 0 <= c < state.cells for c in cells) for cells in groups):
+            raise UnsupportedBoard("arena effect extends beyond the supported grid")
+        hazard = board.hazards[i]
+        hazard.damage, hazard.heals_boss, hazard.count = h["damage"], h.get("heals_boss", True), len(groups)
+        for j, cells in enumerate(groups):
+            hazard.groups[j] = sum((cell + 1) << (4 * offset) for offset, cell in enumerate(cells))
+    board.lights = -1 if state.lit_cells is None else sum(1 << c for c in set(state.lit_cells))
+    board.lights_guessed = state.lights_guessed
+    board.previous_hp = state.nobunaga_hp_last_turn if state.nobunaga_hp_last_turn is not None else -1
+    board.bag_count = len(state.potions)
+    if state.visible_slots and state.visible_count is not None and state.visible_count != board.bag_count:
+        raise UnsupportedBoard("potion slots are still changing")
+    slots = state.visible_slots if state.visible_slots else max(state.potion_slots, board.bag_count)
+    if not board.bag_count <= slots <= 15:
+        raise UnsupportedBoard("invalid potion capacity")
+    board.bag_slots = slots
+    for item in state.potions:
+        kind = index_of(POTION, item, "potion")
+        if kind == 0:
+            raise UnsupportedBoard("empty held potion")
+        board.potions |= 1 << kind
+        board.stock[kind] += 1
+    if len(state.ground_items) > len(board.drops):
+        raise UnsupportedBoard("too many ground items")
+    for item in state.ground_items:
+        cell = item.get("cell")
+        if type(cell) is not int or not 0 <= cell < state.cells:
+            raise UnsupportedBoard("ground item outside the grid")
+        name = item.get("name")
+        if item.get("contactTimedOut") or (not item.get("canPickUp", True) and board.bag_count < slots):
+            board.unknown |= 64
+            continue
+        if name not in POTION[1:]:
+            board.unknown |= 64
+            board.drops[board.drop_count] = 0x100 | cell
+        else:
+            board.drops[board.drop_count] = (POTION.index(name) << 4) | cell
+        board.drop_count += 1
+    data.sniper, data.close, data.backstab = state.sniper_bonus, state.close_bonus, state.backstab_bonus
+    data.mono, data.dynamic, data.friendly = state.mono_bonus, state.dynamic_bonus, state.friendly_bonus
+    data.collision, data.swap_damage, data.swap_poison = state.chikara_bonus, state.swap_damage, state.special_poison
+    data.reactive, data.triple, data.recharge, data.kobushi = (
+        state.reactive_shield, state.triple_heal, state.combo_recharge, state.kobushi_combo)
+    data.chilling_combo, data.curse_combo = state.chilling_combo, state.combo_curse
+    data.curse_swap = "CursingMove" in skills
+    data.free_flip = "TwoFacedDancer" in skills
+    board.free_flip_used = data.free_flip and free_flip_used
+    data.overflow_guard = "OverflowGuard" in skills
+    data.central = skills.get("CentralDominion", 0)
+    data.chilling_blood = "ChillingBlood" in skills
+    data.iron_skin = "IronSkin" in skills
+    data.karma = "Karma" in skills
+    data.mindfulness = "Mindfulness" in skills
+    board.feather = "FenghuangFeather" in skills
+    board.coins = coins
+    board.chance_span = 1
+    if any(e.kind == "StatueBoss" for e in state.enemies):
+        board.statue_mode = 2 if any(e.kind == "Summoner" for e in state.enemies) else 1
+    return data
+
+
+def bind(lib, name, *arguments):
+    function = getattr(lib, name)
+    function.argtypes = arguments
+    function.restype = C.c_int
+    return function
+
+
+def check(result, operation):
+    if result:
+        raise CudaUnavailable(f"{operation} returned {result}")
+
+
+def nvrtc_path():
+    hint = Path(__file__).with_name("cuda-toolkit.path")
+    configured = hint.read_text(encoding="utf-8-sig").strip() if hint.is_file() else None
+    roots = (Path(__file__).resolve().parent.parent / "nvrtc", configured,
+             os.environ.get("CUDA_PATH_V12_9"), os.environ.get("CUDA_PATH_V12_2"),
+             os.environ.get("CUDA_PATH"))
+    for root in roots:
+        if root:
+            dll = Path(root) / "bin"
+            if (dll / "nvrtc64_120_0.dll").is_file():
+                return dll.resolve()
+    raise CudaUnavailable("CUDA Toolkit 12 NVRTC was not found")
+
+
+def compiler_targets():
+    dll = nvrtc_path()
+    with os.add_dll_directory(str(dll)):
+        compiler = C.CDLL(str(dll / "nvrtc64_120_0.dll"))
+        count = I()
+        check(bind(compiler, "nvrtcGetNumSupportedArchs", C.POINTER(I))(C.byref(count)), "NVRTC arch count")
+        values = (I * count.value)()
+        check(bind(compiler, "nvrtcGetSupportedArchs", C.POINTER(I))(values), "NVRTC architectures")
+        return tuple(values)
+
+
+def choose_device(candidates, targets, override=None):
+    """Choose by available architecture, total memory and compute capability."""
+    matches = []
+    for ordinal, dev, name, sm, size in candidates:
+        if override is not None and str(ordinal) != str(override):
+            continue
+        # A native cubin is compatible only within the same major SM family.
+        arch = max((a for a in targets if a // 10 == sm // 10 and a <= sm), default=None)
+        if arch is not None:
+            matches.append((size, sm, -ordinal, dev, name, arch))
+    if not matches:
+        raise CudaUnavailable("No compatible NVIDIA adapter. Check the driver and SIDESTEP_DEVICE.")
+    size, sm, neg_index, dev, name, arch = max(matches)
+    return -neg_index, dev, name, sm, size, str(arch)
+
+
+def detect_device():
+    drv = C.WinDLL("nvcuda.dll", winmode=0x800)
+    check(bind(drv, "cuInit", C.c_uint)(0), "cuInit")
+    count, dev, size = I(), I(), N()
+    check(bind(drv, "cuDeviceGetCount", C.POINTER(I))(C.byref(count)), "CUDA device count")
+    attribute = bind(drv, "cuDeviceGetAttribute", C.POINTER(I), I, I)
+    adapters = []
+    for ordinal in range(count.value):
+        check(bind(drv, "cuDeviceGet", C.POINTER(I), I)(C.byref(dev), ordinal), "cuDeviceGet")
+        major, minor, name = I(), I(), C.create_string_buffer(128)
+        check(attribute(C.byref(major), 75, dev), "CUDA compute major")
+        check(attribute(C.byref(minor), 76, dev), "CUDA compute minor")
+        check(bind(drv, "cuDeviceGetName", P, I, I)(name, len(name), dev), "cuDeviceGetName")
+        check(bind(drv, "cuDeviceTotalMem_v2", C.POINTER(N), I)(C.byref(size), dev), "CUDA memory")
+        adapters.append((ordinal, dev.value, name.value.decode("utf-8", "replace"),
+                         10 * major.value + minor.value, size.value))
+    return drv, choose_device(adapters, compiler_targets(), os.environ.get("SIDESTEP_DEVICE"))
+
+
+def compile_image(architecture, content):
+    dll = nvrtc_path()
+    with os.add_dll_directory(str(dll)):
+        lib = C.CDLL(str(dll / "nvrtc64_120_0.dll"))
+        major, minor = I(), I()
+        check(bind(lib, "nvrtcVersion", C.POINTER(I), C.POINTER(I))(C.byref(major), C.byref(minor)), "nvrtcVersion")
+        companion = dll / f"nvrtc-builtins64_{major.value}{minor.value}.dll"
+        # NVRTC looks up its companion by name. Portable toolkits may be outside PATH.
+        if companion.is_file():
+            C.CDLL(str(companion))
+        program = P()
+        check(bind(lib, "nvrtcCreateProgram", C.POINTER(P), C.c_char_p, C.c_char_p, I, P, P)(
+            C.byref(program), content, b"cuda_search.cu", 0, None, None), "nvrtcCreateProgram")
+        try:
+            options = [f"--gpu-architecture=sm_{architecture}".encode(), b"--std=c++14",
+                       b"--device-as-default-execution-space"]
+            if (major.value, minor.value) >= (12, 9):
+                options.extend((b"--split-compile=4", b"--Ofast-compile=min"))
+            flags = (C.c_char_p * len(options))(*options)
+            result = bind(lib, "nvrtcCompileProgram", P, I, C.POINTER(C.c_char_p))(program, len(flags), flags)
+            if result:
+                length = N()
+                bind(lib, "nvrtcGetProgramLogSize", P, C.POINTER(N))(program, C.byref(length))
+                log = C.create_string_buffer(length.value)
+                bind(lib, "nvrtcGetProgramLog", P, P)(program, log)
+                raise CudaUnavailable(log.value.decode("utf-8", "replace").strip())
+            length = N()
+            check(bind(lib, "nvrtcGetCUBINSize", P, C.POINTER(N))(program, C.byref(length)), "nvrtcGetCUBINSize")
+            image = C.create_string_buffer(length.value)
+            check(bind(lib, "nvrtcGetCUBIN", P, P)(program, image), "nvrtcGetCUBIN")
+            return image
+        finally:
+            bind(lib, "nvrtcDestroyProgram", C.POINTER(P))(C.byref(program))
+
+
+def kernel_image(architecture, source):
+    digest = hashlib.sha256(source).hexdigest()[:12]
+    return Path(__file__).with_name(f"cuda_search_sm{architecture}-{digest}.cubin")
+
+
+class CombatHistory:
+    def __init__(self):
+        self.boards = deque(maxlen=2 * DEPTH)
+        self.encounter = None
+        self.latest_seq = -1
+        self.threat = (0, 0)
+        self.repeating = False
+        self.decision = None
+
+    def observe(self, row, data):
+        seq = row.get("seq")
+        turn = row.get("turn")
+        if type(seq) is not int or type(turn) is not int:
+            return False
+        encounter = (row.get("room"), row.get("progression"), (row.get("wave") or {}).get("number"))
+        threats = [enemy for enemy in row["enemies"] if not enemy.get("inanimate")]
+        threat = (sum(enemy["hp"] for enemy in threats), sum(bool(enemy.get("shield")) for enemy in threats))
+        if encounter != self.encounter or seq < self.latest_seq or threat < self.threat:
+            self.boards.clear()
+            self.repeating = False
+            self.decision = None
+        if seq != self.latest_seq or encounter != self.encounter:
+            key = bytes(data)
+            self.repeating |= any(prior_turn != turn and prior_key == key for prior_turn, prior_key in self.boards)
+            self.boards.append((turn, key))
+        self.encounter, self.latest_seq, self.threat = encounter, seq, threat
+        return self.repeating
+
+    def continuation(self, row):
+        seq, turn = row.get("seq"), row.get("turn")
+        if self.decision is None or type(seq) is not int or type(turn) is not int:
+            return None
+        source_seq, source_turn, source_facing, plan, potion_count = self.decision
+        if seq <= source_seq:
+            return None
+        if plan.potion:
+            held = row.get("potions", ())
+            return plan.remaining(0) if turn == source_turn and held.count(POTION[plan.potion]) < potion_count else None
+        action = MOVE[plan.actions[0].kind]
+        expected = ("Flip", "FlipLeft", "FlipRight") if action == "Flip" else (action,)
+        hero = row["hero"]
+        free_flip = (action == "Flip" and turn == source_turn and hero.get("freeFlipUsed")
+                     and hero.get("facing") != source_facing)
+        if (turn == source_turn + 1 or free_flip) and hero.get("action") in expected and plan.length > 1:
+            return plan.remaining(1)
+        return None
+
+    def remember(self, row, plan):
+        seq, turn = row.get("seq"), row.get("turn")
+        if type(seq) is int and type(turn) is int and plan.length and (plan.progress or plan.clear):
+            count = row.get("potions", ()).count(POTION[plan.potion]) if plan.potion else 0
+            self.decision = (seq, turn, row["hero"].get("facing"), Plan.from_buffer_copy(plan), count)
+        else:
+            self.decision = None
+
+
+class CudaSearch:
+    def __init__(self):
+        self.history = CombatHistory()
+        drv, selected = detect_device()
+        self.driver = drv
+        self.ordinal, device, self.name, self.sm, self.memory, architecture = selected
+        self.device = I(device)
+        self.context, self.module = P(), P()
+        check(bind(drv, "cuDevicePrimaryCtxRetain", C.POINTER(P), I)(C.byref(self.context), self.device),
+              "cuDevicePrimaryCtxRetain")
+        self.current = bind(drv, "cuCtxSetCurrent", P)
+        check(self.current(self.context), "cuCtxSetCurrent")
+        check(bind(drv, "cuCtxSetLimit", I, N)(0, 49152), "CUDA thread stack")
+        source = Path(__file__).with_name("cuda_search.cu").read_bytes()
+        compiled = kernel_image(architecture, source)
+        if compiled.is_file():
+            image = C.create_string_buffer(compiled.read_bytes())
+        else:
+            image = compile_image(architecture, source)
+            tmp = compiled.with_suffix(f".{os.getpid()}.tmp")
+            try:
+                tmp.write_bytes(image.raw)
+                os.replace(tmp, compiled)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+        check(bind(drv, "cuModuleLoadData", C.POINTER(P), P)(
+            C.byref(self.module), image), "cuModuleLoadData")
+        self.functions = {}
+        for n in ("prepare_openings", "forecast", "recheck_plan", "select_plan", "dice_baseline", "assess_dice",
+                  "choose_dice", "inspect_step", "layout", "v8_begin", "v8_openings", "v8_pack",
+                  "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_schedule",
+                  "v8_focus", "v8_choose", "v8_end", "risk_begin", "risk_expand",
+                  "risk_keep", "risk_advance", "risk_finish"):
+            f = P()
+            check(bind(drv, "cuModuleGetFunction", C.POINTER(P), P, C.c_char_p)(C.byref(f), self.module, n.encode()), n)
+            self.functions[n] = f
+        self.alloc = bind(drv, "cuMemAlloc_v2", C.POINTER(D), N)
+        self.free = bind(drv, "cuMemFree_v2", D)
+        self.upload = bind(drv, "cuMemcpyHtoD_v2", D, P, N)
+        self.download = bind(drv, "cuMemcpyDtoH_v2", P, D, N)
+        self.launch = bind(drv, "cuLaunchKernel", P, I, I, I, I, I, I, I, P, P, P)
+        self.clear = bind(drv, "cuMemsetD8_v2", D, C.c_ubyte, N)
+        self.architecture = architecture
+        self.kernel_id = compiled.stem
+        self._init_pipeline()
+
+    def buffer(self, size):
+        pointer = D()
+        check(self.alloc(C.byref(pointer), size), "cuMemAlloc")
+        return pointer
+
+    def call(self, name, count, threads, *args):
+        pointers = (P * len(args))(*(C.addressof(arg) for arg in args))
+        check(self.launch(self.functions[name], (count + threads - 1) // threads, 1, 1,
+                          threads, 1, 1, 0, getattr(self, "stream", None), pointers, None), name)
+
+    def _init_pipeline(self):
+        """One allocation per solver session. Request and report are captured in the graph."""
+        self.graph_exec = P()
+        self.stream = None
+        self._last_history = None
+        self._auto = None
+        self.graph_note = None
+        self._allocated = []
+        sizes = (D * 11)()
+        probe = self.buffer(C.sizeof(sizes))
+        try:
+            self.call("layout", 1, 1, probe)
+            check(self.download(C.byref(sizes), probe, C.sizeof(sizes)), "read layout")
+        finally:
+            self.free(probe)
+        expected = tuple(C.sizeof(t) for t in (Board, Input, Events, Plan, Output, DeviceRequest))
+        if expected != tuple(sizes[:6]) or (sizes[8], sizes[10]) != (C.sizeof(Openings), C.sizeof(SearchReport)):
+            raise CudaUnavailable(f"CUDA structure mismatch: {list(sizes)} host={expected}")
+        self.work_bytes = int(sizes[6])
+        self.history_bytes = int(sizes[7])
+        self.layout = list(sizes)
+
+    def _init_auto(self):
+        if self._auto is not None:
+            return
+        drv = self.driver
+        sizes = (C.sizeof(DeviceRequest), C.sizeof(Openings) * POTION_ARMS, self.work_bytes,
+                 C.sizeof(Output), self.history_bytes)
+        self.reserved_bytes = sum(sizes)
+        ptrs = []
+        try:
+            for size in sizes:
+                ptrs.append(self.buffer(size))
+            check(self.clear(ptrs[-1], 0, self.history_bytes), "reset history")
+            self._auto = tuple(ptrs)
+        except Exception:
+            for ptr in ptrs:
+                self.free(ptr)
+            raise
+        self._allocated.extend(ptrs)
+        self.graph_stream, self.graph = P(), P()
+        try:
+            self.async_clear = bind(drv, "cuMemsetD8Async", D, C.c_ubyte, N, P)
+            self.async_upload = bind(drv, "cuMemcpyHtoDAsync_v2", D, P, N, P)
+            self.async_download = bind(drv, "cuMemcpyDtoHAsync_v2", P, D, N, P)
+            self.launch_graph = bind(drv, "cuGraphLaunch", P, P)
+            self.stream_wait = bind(drv, "cuStreamSynchronize", P)
+            self.begin_capture = bind(drv, "cuStreamBeginCapture_v2", P, I)
+            self.end_capture = bind(drv, "cuStreamEndCapture", P, C.POINTER(P))
+            self.instantiate = bind(drv, "cuGraphInstantiateWithFlags", C.POINTER(P), P, D)
+            host_alloc = bind(drv, "cuMemHostAlloc", C.POINTER(P), N, C.c_uint)
+            pinned = P()
+            check(host_alloc(C.byref(pinned), C.sizeof(DeviceRequest) + C.sizeof(SearchReport), 0),
+                  "pin CUDA buffers")
+            self.inbox = pinned
+            self.outbox = P(pinned.value + C.sizeof(DeviceRequest))
+            check(bind(drv, "cuStreamCreate", C.POINTER(P), C.c_uint)(C.byref(self.graph_stream), 0),
+                  "create graph stream")
+            check(self.begin_capture(self.graph_stream, 1), "begin CUDA graph capture")
+            self.stream = self.graph_stream
+            try:
+                self._enqueue(capture=True)
+            finally:
+                self.stream = None
+                status = self.end_capture(self.graph_stream, C.byref(self.graph))
+            check(status, "end CUDA graph capture")
+            check(self.instantiate(C.byref(self.graph_exec), self.graph, 0), "instantiate CUDA graph")
+        except (CudaUnavailable, AttributeError) as error:
+            # Older drivers without graph support still execute exactly the same device kernels.
+            self.graph_note = str(error)
+            self.graph_exec = P()
+            self.stream = None
+
+    def _enqueue(self, *, capture):
+        q, pool, work, result, history = self._auto
+        if capture:
+            check(self.async_upload(q, self.inbox, C.sizeof(DeviceRequest), self.stream), "capture snapshot")
+            check(self.async_clear(result, 0, C.sizeof(Output), self.stream), "capture reset")
+        else:
+            check(self.clear(result, 0, C.sizeof(Output)), "reset output")
+        lanes = AUTO_BUDGETS[0]
+        self.call("v8_begin", POTION_ARMS, POTION_ARMS, q, pool, work, result, history)
+        self.call("v8_openings", MAX_FIRST * POTION_ARMS, 64, q, pool, work)
+        self.call("v8_pack", 1, 1, q, pool, work, result)
+        self.call("v8_seed", lanes, 64, q, pool, work, result)
+        for level in range(2):
+            self.call("v8_layer", lanes, 64, q, pool, work, result, I(level))
+        for phase in range(3):
+            if phase:
+                self.call("v8_schedule", 1, 1, q, work, result, I(phase))
+                self.call("v8_focus", lanes, 64, q, pool, work, result)
+            self.call("v8_reserve", 1, 1, work, result)
+            self.call("v8_outcomes", lanes, 64, q, pool, work, result)
+            self.call("v8_reduce", 1, 1, work, result)
+        self.call("v8_choose", 1, 1, q, work, result)
+        self.call("risk_begin", 128, 128, q, pool, work, result)
+        for level in range(ACTION_CAP):
+            self.call("risk_expand", 2048, 64, q, pool, work, result, I(level))
+            self.call("risk_keep", 2048, 64, q, work, I(level))
+            self.call("risk_advance", 128, 128, q, work, result, I(level))
+        self.call("risk_finish", 1, 1, q, work, result)
+        self.call("dice_baseline", POTION_ARMS, POTION_ARMS, q, result)
+        self.call("assess_dice", DICE_OUTCOME_LIMIT, 64, q, result)
+        self.call("choose_dice", 1, 1, result)
+        self.call("v8_end", 1, 1, q, pool, result, history)
+        if capture:
+            check(self.async_download(self.outbox, result, C.sizeof(SearchReport), self.stream),
+                  "capture recommendation")
+
+    def _search_auto(self, inp, fast, require_progress, prior, keep_plans, snapshot):
+        check(self.current(self.context), "cuCtxSetCurrent")
+        self._init_auto()
+        req = DeviceRequest()
+        req.data = inp
+        req.depth = FAST_DEPTH if fast else STANDARD_DEPTH
+        req.budget = FAST_BUDGET if fast else AUTO_BUDGETS[0]
+        req.fast, req.force_progress = fast, require_progress
+        req.seq = req.turn = -1
+        req.reset = self.history is not self._last_history
+        self._last_history = self.history
+        if prior is not None and 0 < prior.length <= ACTION_CAP:
+            req.hint = prior
+        if snapshot is not None and type(snapshot.get("turn")) is int and type(snapshot.get("seq")) is int:
+            req.seq, req.turn = snapshot["seq"], snapshot["turn"]
+            # Drop journal hints when an enabled mod changes during a fight.
+            room = (snapshot.get("room"), snapshot.get("progression"), (snapshot.get("wave") or {}).get("number"),
+                    snapshot["hero"].get("kind"), bool(fast), snapshot.get("runtime"))
+            req.room = int.from_bytes(hashlib.blake2s(json.dumps(room, sort_keys=True).encode(), digest_size=4).digest(),
+                                      "little", signed=True)
+            action = snapshot["hero"].get("action")
+            req.prev_action = MOVE.index(action) if action in MOVE else -1
+            held = snapshot.get("potions") or []
+            for i, name in enumerate(POTION[1:-1]):
+                req.held_count |= min(15, held.count(name)) << (i * 4)
+        q, _, _, result, _ = self._auto
+        if self.graph_exec:
+            C.memmove(self.inbox, C.byref(req), C.sizeof(req))
+            check(self.launch_graph(self.graph_exec, self.graph_stream), "submit CUDA graph")
+            check(self.stream_wait(self.graph_stream), "complete CUDA graph")
+            report = SearchReport.from_buffer_copy(C.string_at(self.outbox, C.sizeof(SearchReport)))
+        else:
+            check(self.upload(q, C.byref(req), C.sizeof(req)), "upload request")
+            self._enqueue(capture=False)
+            report = SearchReport()
+            check(self.download(C.byref(report), result, C.sizeof(report)), "read decision")
+        if not report.count or not report.staged or not (report.best.length or report.best.potion):
+            raise CudaUnavailable("GPU found no complete playable candidate on this board")
+        if (report.attempts > req.budget or report.budget != req.budget or report.count > report.attempts or
+                report.attempts != report.primary + report.siblings + report.review + report.extension + report.dice_trials):
+            raise CudaUnavailable("inconsistent device route budget")
+        if keep_plans:
+            report = Output()
+            check(self.download(C.byref(report), result, C.sizeof(report)), "read diagnostic plans")
+        cap = req.budget
+        budgets = [cap * 60 // 100, cap * 20 // 100, cap * 15 // 100, cap - cap * 95 // 100]
+        spent = [report.primary, report.siblings + report.dice_trials, report.review, report.extension]
+        report.stages = [{"name": name, "target": target, "evaluated": used, "allowPotions": True}
+                         for name, target, used in zip(("breadth", "chance", "review", "extension"), budgets, spent)]
+        report.review_potions = bool(inp.board.potions)
+        return report
+
+    def search_stage(self, buffers, report, depth, width, budget, offset, opening_budget, stream,
+                     require_progress, track_progress):
+        device_input, openings, routes, result = buffers
+        target = report.count + budget
+        candidate_end = offset + (width if depth == 1 else 8 * budget)
+        empty_batches = 0
+        while offset < candidate_end and report.count < target:
+            count = min(width, candidate_end - offset)
+            prior_count = report.count
+            self.call("forecast", count, 64, device_input, openings, routes,
+                      I(count), I(offset), I(depth), I(opening_budget), I(stream), I(track_progress))
+            self.call("select_plan", 1, 1, device_input, openings, routes, result,
+                      I(count), I(depth), I(target), I(require_progress))
+            check(self.download(C.byref(report), result, C.sizeof(report)), "read CUDA search summary")
+            offset += count
+            if not report.first_available or (not report.pairs_available and report.first_covered == report.first_available):
+                break
+            prefix_count = report.first_available + min(report.pairs_available, max(0, opening_budget - report.first_available))
+            empty_batches = empty_batches + 1 if report.count == prior_count and offset >= prefix_count else 0
+            if empty_batches == 4:
+                break
+        return offset
+
+    def search(self, inp, depth=STANDARD_DEPTH, *, fast=False, require_progress=False, prior=None, keep_plans=True,
+               snapshot=None):
+        if fast or depth == STANDARD_DEPTH:
+            return self._search_auto(inp, fast, require_progress, prior, keep_plans, snapshot)
+        check(self.current(self.context), "cuCtxSetCurrent")
+        report, buffers, stages = SearchReport(), [], []
+        width = FAST_BUDGET if fast else 1024
+        try:
+            for size in (C.sizeof(inp), POTION_ARMS * C.sizeof(Openings), width * C.sizeof(Plan), C.sizeof(Output)):
+                buffers.append(self.buffer(size))
+            device_input, openings, routes, result = buffers
+            check(self.upload(device_input, C.byref(inp), C.sizeof(inp)), "upload board")
+            check(self.clear(result, 0, C.sizeof(Output)), "clear search result")
+            track_progress = fast or depth == STANDARD_DEPTH
+            budgets = AUTO_BUDGETS if depth == STANDARD_DEPTH else (MANUAL_BUDGET,)
+            if fast:
+                budgets = (FAST_BUDGET,)
+            offset = 0
+            review_potions = False
+            hero = inp.board.units[0]
+            available_potions = inp.board.potions
+            if hero.hp >= hero.maximum and (not inp.overflow_guard or hero.shield):
+                available_potions &= ~(1 << POTION.index("Edamame"))
+            for index, budget in enumerate(budgets):
+                allow_potions = fast or index == 2
+                if index == 0 or allow_potions:
+                    self.call("prepare_openings", POTION_ARMS, POTION_ARMS, device_input, openings,
+                              I(depth), I(allow_potions))
+                    offset = 0
+                prior_count = report.count
+                if index == 0 and track_progress and prior is not None:
+                    check(self.upload(routes, C.byref(prior), C.sizeof(prior)), "upload prior CUDA plan")
+                    self.call("recheck_plan", 1, 1, device_input, openings, routes, I(depth))
+                    self.call("select_plan", 1, 1, device_input, openings, routes, result,
+                              I(1), I(depth), I(budget), I(require_progress))
+                    check(self.download(C.byref(report), result, C.sizeof(report)), "read replanned CUDA route")
+                opening_budget = budget if allow_potions else budgets[0]
+                remaining = budget - (report.count - prior_count)
+                offset = self.search_stage(buffers, report, depth, width, remaining, offset, opening_budget,
+                                           allow_potions, require_progress, track_progress)
+                best = report.best
+                if index == 0 and len(budgets) > 1 and available_potions and not best.clear:
+                    review_potions = require_progress or best.first_progress > depth // 2
+                safe = bool(report.count and best.alive and best.lost == 0 and best.revived == 0
+                            and (not require_progress or best.clear or best.progress > 0))
+                stages.append({"allowPotions": allow_potions, "target": budget,
+                               "evaluated": report.count - prior_count, "zeroHpRoute": safe})
+                if safe and best.shield_breaks == 0 and (not review_potions or allow_potions or best.clear):
+                    break
+            if not report.count:
+                raise CudaUnavailable("the GPU produced no playable route")
+            if stages[-1]["allowPotions"] and not stages[-1]["zeroHpRoute"] and inp.board.potions & (1 << DICE):
+                self.call("dice_baseline", POTION_ARMS, POTION_ARMS, device_input, result)
+                self.call("assess_dice", DICE_OUTCOME_LIMIT, 64, device_input, result)
+                self.call("choose_dice", 1, 1, result)
+                check(self.download(C.byref(report), result, C.sizeof(report)), "read CUDA dice evaluation")
+            output = report
+            if keep_plans:
+                output = Output()
+                check(self.download(C.byref(output), result, C.sizeof(output)), "read CUDA routes")
+            output.stages = stages
+            output.review_potions = review_potions
+            return output
+        finally:
+            for buf in buffers:
+                self.free(buf)
+
+    def inspect(self, state, move, *, potion=0, scenario=0, **skills):
+        """Device single-turn trace used for comparison with the reference simulator."""
+        check(self.current(self.context), "cuCtxSetCurrent")
+        inp, board, events = encode(state, **skills), Board(), Events()
+        if not 0 <= scenario <= 0x7fffffff:
+            raise ValueError("invalid local scenario index")
+        inp.board.scenario = scenario
+        buffers = []
+        try:
+            for item in (inp, board, events):
+                buffers.append(self.buffer(C.sizeof(item)))
+            check(self.upload(buffers[0], C.byref(inp), C.sizeof(inp)), "upload test board")
+            self.call("inspect_step", 1, 1, *buffers, move, I(potion))
+            check(self.download(C.byref(board), buffers[1], C.sizeof(board)), "read simulated board")
+            check(self.download(C.byref(events), buffers[2], C.sizeof(events)), "read simulated events")
+            return board, events
+        finally:
+            for buf in buffers:
+                self.free(buf)
+
+
+@functools.lru_cache(maxsize=1)
+def get_search():
+    return CudaSearch()
+
+
+def move_label(state, code):
+    name = MOVE[code.kind]
+    if name == "PlayTile":
+        return f"{name} {state.tiles[code.a].attack.name}"
+    if name == "Attack":
+        return name + " " + " > ".join(state.tiles[i].attack.name for i in (code.a, code.b, code.c) if i >= 0)
+    return name
+
+
+def uncertainty(bits):
+    return [desc for flag,desc in ((1,"reinforcements"), (2,"summon"), (4,"unknownAction"), (8,"furtherChance"),
+                                   (16,"bossTransition"), (32,"reroll"), (64,"groundContact"), (128,"lightDraw"), (256,"unrevealedDraw")) if flag & bits]
+
+
+def decision_reason(a,b,repeating):
+    if a.potion==DICE:
+        return "freeSlotWithD6" if a.length else "rerollImmediateRisk"
+    if not b.length:
+        return "onlyComparableRoot"
+    if a.alive!=b.alive:
+        return "survival"
+    if not a.alive and a.turns!=b.turns:
+        return "delayLethal"
+    if repeating and bool(a.clear or a.progress)!=bool(b.clear or b.progress):
+        return "escapeLoop"
+    for key in ("hits","lost","shield_breaks","revived","uses","first_hits","first_lost","first_shield_breaks",
+                "immediateProgress","statue_value","complete","clear","turns","trade","collected","stock_gain","pickup_at","readiness","first_progress","boundary",
+                "model_unknown","urgent","continued","progress","score","length","root"):
+        if key=="uses":
+            if a.uses-a.trade!=b.uses-b.trade:
+                return "netUses"
+            continue
+        if key=="immediateProgress":
+            if repeating and a.alive and (a.first_progress==1)!=(b.first_progress==1):
+                return key
+            continue
+        if key=="boundary":
+            if bool(a.boundary and a.model_unknown&(1|16|128))!=bool(b.boundary and b.model_unknown&(1|16|128)):
+                return key
+            continue
+        if key in ("turns","readiness") and not a.clear:
+            continue
+        if key in ("collected","pickup_at") and a.complete:
+            continue
+        if key=="model_unknown" and bool(a.model_unknown)==bool(b.model_unknown):
+            continue
+        if key=="continued" and repeating:
+            continue
+        if getattr(a,key)!=getattr(b,key):
+            return key
+    return "tie"
+
+
+def risk_metrics(r):
+    reasons = [reason for bit, reason in (
+        (1,"forecastDamage"), (2,"forecastShieldBreak"), (4,"deathOrRevival"),
+        (8,"dangerAtCutoff"), (16,"immediateThreat"), (32,"recheckConsumable"),
+        (64,"lowHP"), (128,"partlyKnownVolley")) if r.cause & bit]
+    return {"triggered": bool(r.cause), "reasons": reasons, "roots": r.roots,
+            "attempts": r.attempts, "unit": "additional candidate transitions",
+            "completed": r.completed, "actionLayers": r.depth, "width": r.width,
+            "retained": r.kept, "peakFrontier": r.peak, "omittedByCap": r.discarded,
+            "uncertainSkipped": r.uncertain, "verificationSteps": r.replayed,
+            "comparedWithoutItem": r.paired == 1, "improved": bool(r.improved),
+            "withoutItemStatus": {0:"notRequested", 1:"compared", -1:"moveUnavailable",
+                                  -2:"unresolvedDraw", -3:"shortHorizon", -4:"incomparable"}[r.paired],
+            "initialSurvived": bool(r.initial_alive), "initialHits": r.initial_hits,
+            "initialHpLost": r.initial_lost, "initialShieldBreaks": r.initial_shields,
+            "initialRevivals": r.initial_revived, "initialUses": r.initial_uses,
+            "initialFirstHpLost": r.initial_first_lost, "initialFirstShieldBreaks": r.initial_first_shields,
+            "waitHpLost": r.wait_lost, "waitShieldBreaks": r.wait_shields}
+
+
+def auto_metrics(result):
+    return {
+        "targetTotal": result.budget, "routeAttempts": result.attempts, "budgetUnused": result.budget - result.attempts,
+        "stageBudgetsFlexible":True, "firstCostUnit":"through first turn including free prefixes",
+        "budgetUnit": "route including matching scenarios and rechecks",
+        "evaluated": result.count, "duplicates": result.duplicates, "stepTransitions": result.transitions,
+        "multiOutcomeGroups": result.bundles, "extraOutcomes": result.siblings, "skippedGroups": result.deferred,
+        "incomplete": result.incomplete, "model": "stratified beam + whole-row stress",
+        "firstMovesProbed": result.first_candidates, "ineffectiveOrInvalid": result.discarded,
+        "secondMovesProbed": result.second_candidates, "rootCapOmissions": result.roots_truncated,
+        "protectiveRoutes": result.safe_groups, "beamPromotions": result.beam_promotions,
+        "pickedBy": decision_reason(result.best, result.runner, result.repeated),
+        "finalists": result.finalists, "reviewedRoots": result.rechecked,
+        "pairedTrialsPerRoot": result.min_reviews, "comparisonDepth": result.compared_depth,
+        "deepestTurn": result.peak_depth, "riskExtension": result.extension,
+        "riskSearch": risk_metrics(result.risk),
+        "alternative": None if not result.runner.length else {
+            "action": MOVE[result.runner.actions[0].kind], "potion": POTION[result.runner.potion],
+            "survived": bool(result.runner.alive), "hits": result.runner.hits, "hpLost": result.runner.lost,
+            "shieldBreaks": result.runner.shield_breaks, "uses": result.runner.uses
+        },
+    }
+
+
+def answer(row):
+    start = time.perf_counter()
+    automatic = row.get("autoDepth") is not None
+    depths = (row["autoDepth"],) if automatic else (1, 2, 3, 4)
+    fast = automatic and row.get("autoMode") == "fast"
+    try:
+        if any(type(depth) is not int or not 1 <= depth <= DEPTH for depth in depths):
+            raise UnsupportedBoard(f"the depth must be between 1 and {DEPTH}")
+        if fast and depths != (FAST_DEPTH,):
+            raise UnsupportedBoard(f"fast autoplay requires depth {FAST_DEPTH}")
+        unknown = [entry for entry in unmodeled_content(row)
+                   if entry != "Nagiboku is non-lethal" and
+                   not (entry.startswith("special move ") and entry[13:] in SPECIAL) and
+                   not entry.endswith(" effect 1702001") and
+                   not (entry.startswith("attack ") and entry[7:] in ATTACK_KIND) and
+                   not (entry.startswith("skill ") and entry[6:] in CUDA_SKILLS) and
+                   not entry.endswith(" ice")]
+        if unknown:
+            raise UnsupportedBoard(", ".join(unknown))
+        state = state_from_log(row)
+        for enemy in state.enemies:
+            for queued in enemy.queue:
+                if queued.name in ("1701018", "SkyShot") and queued.target_cell is None:
+                    queued.target_cell = state.hero.cell
+        skills = {skill["name"]: skill.get("level", 1) for skill in row.get("skills", ()) if isinstance(skill, dict)}
+        # Older live loggers omit this flag. Assume a second flip could curse the hero until the next simulated turn.
+        data = encode(state, skills=skills, coins=row.get("coins", 0),
+                      free_flip_used=row["hero"].get("freeFlipUsed", True),
+                      retaliation={enemy["cell"]: enemy["retaliation"] for enemy in row["enemies"]
+                                   if enemy.get("retaliation")})
+        cuda = get_search()
+        # Automatic history matching and hint validation run inside the CUDA graph.
+        repeating = False
+        prior = None
+        # An already open game may still expect one of the old F9 depths in the reply.
+        horizons = {depth: STANDARD_DEPTH if automatic and not fast and depth in LEGACY_STANDARD_DEPTHS else depth
+                    for depth in depths}
+        results = {depth: cuda.search(data, horizon, fast=fast, require_progress=repeating,
+                                      prior=prior, keep_plans=False, snapshot=row if automatic else None)
+                   for depth, horizon in horizons.items()}
+        if automatic:
+            repeating = bool(results[depths[0]].repeated)
+    except (CudaUnavailable, UnsupportedBoard, OSError, AttributeError, OverflowError, KeyError, TypeError, ValueError, IndexError) as error:
+        reason = " ".join(str(error).splitlines())
+        return f"ERROR CUDA paused: {reason}\nREPORT\nCUDA paused on this board."
+
+    lines = [f"VERSION {VERSION}"]
+    if fast:
+        lines.append("MODE FAST")
+    entries, summaries, counts = {}, [], None
+    for depth, result in results.items():
+        best = result.best
+        labels = write_plan(lines, depth, state, best)
+        reroll_only = best.potion==DICE and not best.length
+        entries[str(depth)] = [{"line": labels, "hpLost": best.lost, "firstHpLost": best.first_lost, "revivals": best.revived,
+                                "specialMoveSteps": [i + 1 for i in range(best.length) if best.special_steps & (1 << i)],
+                                "hits": best.hits if best.hits>=0 else None, "firstHits": best.first_hits if best.first_hits>=0 else None, "uses": best.uses, "turns": best.turns,
+                                "shieldBreaks": None if reroll_only else best.shield_breaks,
+                                "firstShieldBreaks": None if reroll_only else best.first_shield_breaks,
+                                "resolvedFight": bool(best.complete), "waveBoundary": bool(best.boundary),
+                                "potion": POTION[best.potion], "projectedPotionHealing": best.potion_healing,
+                                "consumablePlan": best.consumables(),
+                                "groundItemsPicked": best.collected, "pickupFirstAction": best.first_pickups,
+                                "firstPickup": None if not best.pickup_at else {
+                                    "name": POTION[best.pickup_type], "cell": best.pickup_cell, "action": best.pickup_at},
+                                "plannedAfterPickup": None if not best.secondary else {
+                                    "potion": POTION[best.secondary], "beforeAction": best.secondary_at},
+                                "freedSlotForUpgrade": bool(best.trade),
+                                "scenarioCount": best.samples, "stressOutcome": best.scenario_index,
+                                "firstChanceAction": best.split or None, "dangerAtCutoff": bool(best.urgent),
+                                "uncertainty": uncertainty(best.model_unknown),
+                                "survived": bool(best.alive),
+                                "clearTurns": best.turns if best.clear else None,
+                                "firstProgressStep": best.first_progress if 0 < best.first_progress <= best.turns or (best.clear and not best.turns) else None,
+                                "continuedPlan": bool(best.continued), "score": best.score}]
+        if data.board.statue_mode:
+            entries[str(depth)][0]["summonerLostBeforeBoss"] = bool(best.statue_fell)
+            entries[str(depth)][0]["statuePriority"] = best.statue_value
+        counts = {"targetTotal": sum(stage["target"] for stage in result.stages), "stages": result.stages,
+                  "evaluated": result.count, "fullDepth": result.full, "earlyClear": result.clear,
+                  "earlyDeath": result.dead, "waveBoundary": result.count - result.full - result.clear - result.dead,
+                  "firstActions": {"covered": result.first_covered, "available": result.first_available},
+                  "twoActionOpenings": {"covered": result.pairs_covered, "available": result.pairs_available},
+                  "potionArms": [POTION[i] or "NoPotion" for i in range(POTION_ARMS) if result.potions_covered & (1 << i)]}
+        if result.staged:
+            counts.update(auto_metrics(result))
+        label = f"Auto D{horizons[depth]}" if automatic else f"F{depth}"
+        summaries.extend((f"  {label} " + (" -> ".join(labels) if labels else f"use {POTION[best.potion]}"),
+                          f"  Immediate HP loss up to {best.lost}. Re-read after D6. Shield cost unknown." if reroll_only else
+                          f"  Projects {best.lost} HP lost, {best.shield_breaks} shields broken."))
+    elapsed = time.perf_counter() - start
+    analysis = {"evaluatorVersion": VERSION, "basedOnStateSeq": row.get("seq"), "backend": "cuda",
+                "device": cuda.name, "seconds": round(elapsed, 3), "depths": entries}
+    if isinstance(row.get("runtime"), dict):
+        analysis["runtime"] = row["runtime"]
+    if automatic:
+        analysis["autoplayMode"] = "fast" if fast else "standard"
+        analysis["searchDepth"] = horizons[depths[0]]
+        analysis["repeatedCombatState"] = repeating
+        analysis["forecasts"] = counts
+        analysis["inventory"] = {"slots":data.board.bag_slots,"held":data.board.bag_count,
+                                 "visibleDrops":data.board.drop_count,
+                                 "observed":"groundItems" in row}
+        analysis["kernel"] = cuda.kernel_id
+        analysis["submission"] = "CUDA Graph" if cuda.graph_exec and result.staged else "CUDA kernels"
+        if result.review_potions and result.stages[-1]["allowPotions"]:
+            analysis["consumablesReviewedForProgress"] = True
+        mode = "fast combat search" if fast else "combat search"
+        report = (f"CUDA {mode} on {cuda.name}: compared {counts['evaluated']} distinct plans, "
+                   f"depth {counts.get('comparisonDepth', analysis['searchDepth'])}, {elapsed:.3f} seconds.")
+        phases = ", ".join(f"{stage.get('name', 'potions allowed' if stage['allowPotions'] else 'no potions')} "
+                           f"{stage['evaluated']}/{stage['target']}" for stage in result.stages)
+        summaries.insert(0, f"  Search phases (flexible allocations): {phases}.")
+        if best.pickup_at:
+            summaries.append(f"  Pickup target: {POTION[best.pickup_type]}, cell {best.pickup_cell + 1}, "
+                             f"action {best.pickup_at}. Verify inventory after contact.")
+        for use in best.consumables():
+            if not use["commitNow"]:
+                summaries.append(f"  Recheck {use['potion']} before action {use['beforeAction']} ({use['source']}).")
+        summaries.insert(1, f"  First actions {result.first_covered}/{result.first_available}, "
+                         f"two-action openings {result.pairs_covered}/{result.pairs_available}.")
+        if best.potion == DICE and best.length:
+            # This is a full trajectory. A stochastic D6 recommendation has no move prefix.
+            analysis["dice"] = {"mode":"freeSlot", "used":True, "outcomes":0, "checked":0,
+                                "baselineRisk":None, "worstRisk":None, "intentsUnchanged":True}
+            summaries.insert(2, "  Use D6 to make room for a visible pickup. Enemy intentions stay unchanged.")
+        elif result.dice_outcomes:
+            analysis["dice"] = {"outcomes": result.dice_outcomes, "checked": result.dice_checked,
+                                "baselineRisk": result.dice_baseline if result.dice_trials or result.dice_baseline else None,
+                                "worstRisk": result.dice_worst
+                                if result.dice_checked else None, "used": result.best.potion == DICE}
+            if result.dice_checked and result.dice_worst < UNKNOWN_RISK:
+                summaries.insert(2, f"  D6 checked {result.dice_checked}/{result.dice_outcomes} outcomes. "
+                                 f"Worst-case first-turn HP loss {result.dice_worst % REVIVAL_RISK}; "
+                                 f"best first-turn HP loss without rerolling {result.dice_baseline % REVIVAL_RISK}.")
+            else:
+                summaries.insert(2, f"  D6 retained ({result.dice_checked}/{result.dice_outcomes} outcomes resolved).")
+    else:
+        report = f"CUDA combat analysis on {cuda.name}: depths 1–4, {elapsed:.3f} seconds."
+    return "\n".join((*lines, "ANALYSIS " + json.dumps(analysis, separators=(",", ":")), "REPORT", report, *summaries))
+
+
+def write_plan(lines, depth, state, best):
+    labels = [move_label(state, best.actions[i]) for i in range(best.length)]
+    special = SPECIAL_LABEL[SPECIAL.index(state.special)]
+    for i, label in enumerate(labels):
+        if best.special_steps & (1 << i):
+            labels[i] = f"{label} ({special})"
+    if best.length:
+        code = best.actions[0]
+        action = MOVE[code.kind]
+        if action == "Flip":
+            action = "FlipLeft" if state.hero.facing > 0 else "FlipRight"
+        lines.append(f"BEST {depth} {action} {code.a if action == 'PlayTile' else -1} {best.score} {' -> '.join(labels)}")
+        if action == "Attack":
+            lines.append(f"ORDER {depth} {','.join(str(i) for i in (code.a, code.b, code.c) if i >= 0)}")
+        if action == "PlayTile" and code.b >= 0:
+            lines.append(f"REPLACE {depth} {code.b}")
+    if best.potion:
+        reason = "all checked rerolls improve immediate safety; recheck observed intentions" if best.potion == DICE else (
+            "chosen by the CUDA planner")
+        if best.potion == DICE and best.length:
+            reason = "free a slot for a visible pickup; enemy intentions stay unchanged"
+        lines.append(f"POTION {POTION[best.potion]} {reason}")
+    return labels

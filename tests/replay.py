@@ -1,0 +1,175 @@
+"""Local, paired F9 replay check. No upload and no connection to the game."""
+from collections import Counter
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+
+
+def snapshots(stream, limit):
+    """Accept a logged decision, not intermediate queue animations."""
+    unique = {}
+    state = None
+    ready = False
+    for line in stream:
+        try:
+            value = json.loads(line)
+        except (ValueError, UnicodeError):
+            state, ready = None, False
+            continue
+        if not isinstance(value, dict):
+            continue
+        if value.get("type") == "state":
+            state, ready = value, False
+        elif state and value.get("type") == "analysis":
+            ready = value.get("basedOnStateSeq") == state.get("seq")
+        elif state and ready and (value.get("event") in ("decision", "potion") or
+                                 value.get("text", "").startswith("Potion: ")):
+            if (state.get("hero") and state["hero"].get("hp", 0) > 0 and state.get("enemies") and
+                    state.get("tiles") and value.get("basedOnStateSeq", state.get("seq")) == state.get("seq")):
+                identity = {k: v for k, v in state.items() if k not in ("time", "seq", "turn")}
+                digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).digest()
+                unique.setdefault(digest, state)
+            state, ready = None, False
+    return [unique[k] for k in sorted(unique)[:limit]]
+
+
+def recommend(cb, rows):
+    engine = cb.get_search()
+    original = engine.search
+    plans = []
+
+    def observe(*args, **options):
+        result = original(*args, **options)
+        plans.append(result)
+        return result
+
+    engine.search = observe
+    answers = []
+    for row in rows:
+        # Reproduce the shipping adapter, including sky targets and the skill map.
+        engine.history = cb.CombatHistory()
+        plans.clear()
+        response = cb.answer(dict(row, autoDepth=10, autoMode="normal"))
+        if response.startswith("ERROR") or len(plans) != 1:
+            answers.append(None)
+            continue
+        result = plans[0]
+        if result.repeated or result.budget != 3600 or result.attempts > 3600:
+            raise ValueError("Different budget or non-empty history")
+        plan = result.best
+        action = None
+        if not plan.potion:
+            m = plan.actions[0]
+            action = [m.kind, m.a, m.b, m.c]
+        answers.append(dict(action=action, dose=cb.POTION[plan.potion],
+                            covered=result.first_covered, available=result.first_available,
+                            routes=result.attempts, distinct=result.count, extra=result.risk.attempts))
+    return answers
+
+
+def consequence(cb, row, action):
+    """Resolve one committed paid command under the fixed reference rules."""
+    if (not action or len(action) != 4 or not 0 <= action[0] <= 5 or
+            any(i < -1 or i >= len(row["tiles"]) for i in action[1:]) or
+            (action[0] in (4, 5) and action[1] < 0)):
+        return None
+    state = cb.state_from_log(row)
+    for enemy in state.enemies:
+        for queued in enemy.queue:
+            if queued.name in ("1701018", "SkyShot") and queued.target_cell is None:
+                queued.target_cell = state.hero.cell
+    options = dict(skills={s["name"]: s.get("level", 1) for s in row.get("skills", ())},
+                   coins=row.get("coins", 0), free_flip_used=row["hero"].get("freeFlipUsed", True),
+                   retaliation={e["cell"]: e["retaliation"] for e in row["enemies"] if e.get("retaliation")})
+    board, event = cb.get_search().inspect(state, cb.MoveCode(*action), **options)
+    if board.invalid or board.chance_count or board.unknown & (2 | 4 | 8 | 64):
+        return None
+    if cb.MOVE[action[0]] == "Flip" and board.free_flip_used:
+        return None
+    return [int(board.units[0].hp <= 0), event.revived, event.lost, event.shield_breaks]
+
+
+def adjudicate(cb, rows):
+    results = []
+    for row, left, right in rows:
+        if left is None or right is None:
+            results.append("unavailable")
+        elif (left["dose"], left["action"]) == (right["dose"], right["action"]):
+            results.append("same")
+        elif left["dose"] or right["dose"]:
+            # Drinking a potion causes a new decision. Do not pretend that
+            # another command in the plan has already been committed.
+            results.append("reviewPotion")
+        else:
+            a = consequence(cb, row, left["action"])
+            b = consequence(cb, row, right["action"])
+            if a is None or b is None:
+                results.append("unresolved")
+            else:
+                results.append("better" if b < a else "worse" if b > a else "tie")
+    return results
+
+
+def child(mode, directory):
+    sys.path.insert(0, str(directory / "solver"))
+    import cuda_backend as cb
+    if cb.STANDARD_DEPTH != 10 or cb.AUTO_BUDGETS != (3600,):
+        raise ValueError("Use a 10-turn, 3600-route runtime")
+    task = {"policy": recommend, "referee": adjudicate}[mode]
+    print(json.dumps(task(cb, json.load(sys.stdin))))
+
+
+def separate(directory, mode, rows):
+    # Sequential processes release CUDA state between builds, and isolate
+    # the Python modules and driver contexts. Only use trusted runtimes.
+    executable = directory / "python" / "python.exe"
+    p = subprocess.run([str(executable), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
+                        "--child", mode, str(directory)], input=json.dumps(rows).encode(),
+                       stdout=subprocess.PIPE, check=True)
+    result = json.loads(p.stdout)
+    if len(result) != len(rows):
+        raise ValueError("Incomplete worker response")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--limit", type=int, default=64)
+    args = parser.parse_args()
+    if args.limit <= 0:
+        parser.error("limit must be positive")
+    with args.log.open("rb") as stream:
+        rows = snapshots(stream, args.limit)
+    if not rows:
+        parser.error("no combat decisions in this log")
+    old, new = args.reference.resolve(), args.candidate.resolve()
+    a = separate(old, "policy", rows)
+    b = separate(new, "policy", rows)
+    summary = separate(old, "referee", list(zip(rows, a, b)))
+    print("盤面數", len(rows), "真實戰鬥場數未計算")
+    for label, data in (("基準", a), ("候選", b)):
+        print(label, {k: sum(v[k] for v in data if v) for k in
+                      ("covered", "available", "routes", "distinct", "extra")})
+    print("首步比較", dict(Counter(summary)))
+    for row, verdict in zip(rows, summary):
+        if verdict in ("worse", "reviewPotion", "unresolved", "unavailable"):
+            print("需複查", row.get("seq"), verdict)
+    missing = any(x is None or x["covered"] != x["available"] for x in a + b)
+    if missing or "worse" in summary:
+        return 1
+    if set(summary) & {"reviewPotion", "unresolved"}:
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--child":
+        child(sys.argv[2], Path(sys.argv[3]))
+    else:
+        raise SystemExit(main())

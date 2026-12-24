@@ -1,0 +1,1263 @@
+{
+  "revision": "13b9e4d5de1bb2778bcee07f3b3ee5fcb85e3eb3",
+  "files": {
+    "mod/Decisions.cs": {
+      "sha256": "d1594f581f19918474d48a96ec1db85218fc65396c986fcc933ed650d4e6bae2",
+      "result": "d1594f581f19918474d48a96ec1db85218fc65396c986fcc933ed650d4e6bae2",
+      "edits": []
+    },
+    "mod/SolverBridge.cs": {
+      "sha256": "257547961cd5c693fa8430067c484d6b6bf1e394361b8b52555df9a48151cec0",
+      "result": "51768790b9c630e85b658c2ae64b3854fd9ff8839329f9ba11f77a4572795ff1",
+      "edits": [
+        [
+          1,
+          4,
+          [
+            "// A single child worker handles requests in the background."
+          ]
+        ],
+        [
+          9,
+          0,
+          [
+            "using System.IO;",
+            "using System.Text;"
+          ]
+        ],
+        [
+          30,
+          0,
+          [
+            "    public bool FastAutoplay;"
+          ]
+        ],
+        [
+          38,
+          4,
+          [
+            "    private static readonly string AutoplayDirectory = Path.Combine(BepInEx.Paths.BepInExRootPath, \"sidestep\", \"runtime\");"
+          ]
+        ],
+        [
+          49,
+          1,
+          [
+            [
+              [
+                49,
+                0,
+                39
+              ],
+              " || finished != null; } }"
+            ]
+          ]
+        ],
+        [
+          92,
+          33,
+          [
+            [
+              "        return CudaWorker.Exchange(AutoplayDirectory, ",
+              [
+                112,
+                40,
+                11
+              ]
+            ]
+          ]
+        ],
+        [
+          138,
+          0,
+          [
+            "            if (line.StartsWith(\"ERROR \", StringComparison.Ordinal))",
+            [
+              116,
+              0,
+              13
+            ],
+            "                result.Error = line.Substring(\"ERROR \".Length);",
+            "                return result;",
+            [
+              119,
+              0,
+              13
+            ]
+          ]
+        ],
+        [
+          185,
+          0,
+          [
+            "            else if (line == \"MODE FAST\")",
+            [
+              116,
+              0,
+              13
+            ],
+            "                result.FastAutoplay = true;",
+            [
+              119,
+              0,
+              13
+            ]
+          ]
+        ]
+      ]
+    },
+    "mod/StateLogger.cs": {
+      "sha256": "2bbfec7c96ab0228540428f379a371a47525b5bcce80cf77f499dda6a769f7c7",
+      "result": "4f3622f3e02eff3082b1afb203b746daa2403fbb062ba283f7a7721ba219fbdc",
+      "edits": [
+        [
+          9,
+          3,
+          [
+            "// F9 toggles combat automation. Mod manager shortcuts are reserved.",
+            "// F1-F4 play the top move at the requested depth through",
+            [
+              "//",
+              [
+                10,
+                42,
+                27
+              ],
+              [
+                10,
+                73,
+                24
+              ],
+              " scores without playing anything."
+            ]
+          ]
+        ],
+        [
+          29,
+          2,
+          [
+            [
+              [
+                29,
+                0,
+                75
+              ],
+              "3",
+              [
+                29,
+                76,
+                6
+              ]
+            ],
+            [
+              [
+                30,
+                0,
+                6
+              ],
+              " partial",
+              [
+                30,
+                6,
+                42
+              ]
+            ]
+          ]
+        ],
+        [
+          39,
+          0,
+          [
+            "    private static readonly FieldInfo FreeFlipUsedField = typeof(TwoFacedDancerSkill).GetField(\"justTurnedAround\", AnyInstance);"
+          ]
+        ],
+        [
+          68,
+          0,
+          [
+            "    private AutoplayMode analysisMode;"
+          ]
+        ],
+        [
+          83,
+          1,
+          [
+            [
+              [
+                83,
+                0,
+                34
+              ],
+              "BepInEx.",
+              [
+                83,
+                34,
+                24
+              ],
+              "sidestep\", \"runtime\");"
+            ]
+          ]
+        ],
+        [
+          88,
+          0,
+          [
+            "        Logger.LogInfo(\"Combat-only CUDA autoplay. F9 depth 10, up to 3600 routes. Player controls rewards, shops and maps.\");"
+          ]
+        ],
+        [
+          102,
+          0,
+          [
+            "            RuntimeEnvironment.Refresh();",
+            "            ReadContinuousPlayControls();"
+          ]
+        ],
+        [
+          104,
+          0,
+          [
+            "            AdvanceContinuousPlay();"
+          ]
+        ],
+        [
+          138,
+          0,
+          [
+            "        if (RuntimeEnvironment.PanelOpen()) return;"
+          ]
+        ],
+        [
+          169,
+          1,
+          [
+            [
+              [
+                169,
+                0,
+                31
+              ],
+              "int depth = 0)"
+            ]
+          ]
+        ],
+        [
+          174,
+          0,
+          [
+            "        analysisMode = IsAutoplayDepth(depth) ? autoplayMode : AutoplayMode.Off;",
+            "        string autoDepth = analysisMode != AutoplayMode.Off ? \"\\\"autoDepth\\\":\" + depth + \",\" : \"\";",
+            "        if (analysisMode == AutoplayMode.Fast) autoDepth += \"\\\"autoMode\\\":\\\"fast\\\",\";"
+          ]
+        ],
+        [
+          175,
+          1,
+          [
+            [
+              [
+                175,
+                0,
+                14
+              ],
+              "\" + autoDepth + \"\\\"autoplayBackend\\\":\\\"cuda\\\",",
+              [
+                175,
+                14,
+                66
+              ]
+            ],
+            [
+              "           ",
+              [
+                175,
+                80,
+                45
+              ]
+            ]
+          ]
+        ],
+        [
+          186,
+          2,
+          [
+            "        if (analysisMode != AutoplayMode.Off && analysisMode != autoplayMode)"
+          ]
+        ],
+        [
+          189,
+          1,
+          [
+            "            if (depthToPlay != 0 && !IsAutoplayDepth(depthToPlay)) PlayDepth(depthToPlay);"
+          ]
+        ],
+        [
+          192,
+          1,
+          []
+        ],
+        [
+          197,
+          0,
+          [
+            [
+              159,
+              0,
+              19
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            "",
+            "        if (result.Error == null && analysisMode == AutoplayMode.Fast && !result.FastAutoplay)",
+            "            result.Error = \"the installed solver did not return a fast CUDA result\";",
+            [
+              187,
+              0,
+              33
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            [
+              189,
+              0,
+              74
+            ],
+            "            if (analysisMode != AutoplayMode.Off) SetAutoplayMode(AutoplayMode.Off);"
+          ]
+        ],
+        [
+          209,
+          0,
+          [
+            "    private static bool GroundContactExpired(PotionPickup item)",
+            [
+              43,
+              0,
+              5
+            ],
+            "        // Only downgrade the failed overlap. Leaving its cell restores the item as a future target.",
+            "        return instance != null && instance.autoplayMode != AutoplayMode.Off &&",
+            "            item != null && instance.pendingGroundPotion == item && Globals.Hero != null &&",
+            "            Globals.Hero.Cell == item.Cell && Time.realtimeSinceStartup >= instance.groundPotionDeadline;",
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    private PotionPickup pendingGroundPotion;",
+            "    private float groundPotionDeadline;",
+            "",
+            "    // Unity collects on overlap during Pickup.Update, sometimes after the hero's move",
+            "    // has ended. This is only a short pause in automated input. No turn is submitted.",
+            "    private bool AwaitingGroundPotion()",
+            [
+              43,
+              0,
+              5
+            ],
+            [
+              100,
+              0,
+              11
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            "            Room room = CombatSceneManager.Instance.Room;",
+            "            Cell here = Globals.Hero.Cell;",
+            "            PotionsManager manager = PotionsManager.Instance;",
+            "            PotionPickup current = null;",
+            "            if (manager != null && manager.CanPickUpPotion && here != null &&",
+            "                room != null && room.Pickups != null)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                foreach (Pickup pickup in room.Pickups)",
+            [
+              303,
+              0,
+              17
+            ],
+            "                    PotionPickup item = pickup as PotionPickup;",
+            "                    if (item == null || !item.isActiveAndEnabled || item.Cell != here || item.PotionPrefab == null)",
+            "                        continue;",
+            "                    // A newly arrived second item must not restart the first object's timer.",
+            "                    if (current == null || item == pendingGroundPotion) current = item;",
+            [
+              307,
+              0,
+              17
+            ],
+            [
+              308,
+              0,
+              13
+            ],
+            "            if (current == null)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                pendingGroundPotion = null;",
+            "                return false;",
+            [
+              308,
+              0,
+              13
+            ],
+            "            float now = Time.realtimeSinceStartup;",
+            "            if (pendingGroundPotion != current)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                pendingGroundPotion = current;",
+            "                groundPotionDeadline = now + 1.0f;",
+            [
+              308,
+              0,
+              13
+            ],
+            "            // Keep the expired identity while still overlapping. A timeout never rearms itself.",
+            "            return now < groundPotionDeadline;",
+            [
+              98,
+              0,
+              9
+            ],
+            [
+              105,
+              0,
+              28
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            "            pendingGroundPotion = null;",
+            [
+              107,
+              0,
+              28
+            ],
+            "            return false;",
+            [
+              98,
+              0,
+              9
+            ],
+            [
+              78,
+              0,
+              5
+            ],
+            ""
+          ]
+        ],
+        [
+          218,
+          0,
+          [
+            "        // Recheck both when requesting a plan and when its asynchronous result arrives.",
+            "        // WhyHeroCannotAct has already validated the combat, pause menu and turn.",
+            "        if (IsAutoplayDepth(depth) && autoplayMode != AutoplayMode.Off)",
+            [
+              95,
+              0,
+              9
+            ],
+            "            if (Time.timeScale == 0f) return;",
+            "            if (AwaitingGroundPotion())",
+            [
+              300,
+              0,
+              13
+            ],
+            "                analysis = null;",
+            "                nextAutomaticAction = Time.realtimeSinceStartup + 0.04f;",
+            [
+              343,
+              0,
+              23
+            ],
+            [
+              308,
+              0,
+              13
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            ""
+          ]
+        ],
+        [
+          219,
+          1,
+          [
+            [
+              239,
+              0,
+              22
+            ],
+            [
+              [
+                219,
+                0,
+                75
+              ],
+              " ||"
+            ],
+            "            (!analysis.Best.TryGetValue(depth, out move) &&",
+            "                !(IsAutoplayDepth(depth) && analysis.Potion != null)))"
+          ]
+        ],
+        [
+          223,
+          1,
+          [
+            [
+              [
+                223,
+                0,
+                44
+              ],
+              "depth);"
+            ]
+          ]
+        ],
+        [
+          233,
+          1,
+          [
+            [
+              [
+                233,
+                0,
+                26
+              ],
+              [
+                233,
+                27,
+                9
+              ],
+              "Source(depth);"
+            ]
+          ]
+        ],
+        [
+          236,
+          7,
+          []
+        ],
+        [
+          255,
+          1,
+          [
+            [
+              [
+                255,
+                0,
+                24
+              ],
+              [
+                255,
+                25,
+                9
+              ],
+              "Source(depth);"
+            ]
+          ]
+        ],
+        [
+          258,
+          0,
+          [
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    private string EvaluatorSource(int depth)",
+            [
+              43,
+              0,
+              5
+            ],
+            "        return \"Evaluator \" + analysis.EvaluatorVersion + \" depth \" + depth + (analysis.FastAutoplay ? \" (fast launcher)\" : \"\");"
+          ]
+        ],
+        [
+          278,
+          0,
+          [
+            "        if (potion == null || potion.AlreadyUsed)",
+            [
+              95,
+              0,
+              9
+            ],
+            "            // Native disappearance takes 0.2 scaled seconds. Also wait for the actual slot below.",
+            "            nextAutomaticAction = Math.Max(nextAutomaticAction, Time.realtimeSinceStartup + 0.25f);",
+            [
+              234,
+              0,
+              28
+            ],
+            [
+              98,
+              0,
+              9
+            ]
+          ]
+        ],
+        [
+          464,
+          0,
+          [
+            "    private static bool PotionSlotClearing()",
+            [
+              43,
+              0,
+              5
+            ],
+            [
+              1099,
+              0,
+              57
+            ],
+            "        Potion[] held = manager == null ? null : manager.HeldPotions;",
+            "        if (held == null) return false;",
+            "        foreach (Potion potion in held)",
+            "            if (potion != null && potion.AlreadyUsed) return true;",
+            "        return false;",
+            [
+              78,
+              0,
+              5
+            ],
+            ""
+          ]
+        ],
+        [
+          466,
+          0,
+          [
+            "        if (RuntimeEnvironment.PanelOpen()) return \"mod manager is open\";"
+          ]
+        ],
+        [
+          469,
+          0,
+          [
+            "        if (Globals.InCamp || !(scene.Room is CombatRoom)) return \"waiting for the player\";"
+          ]
+        ],
+        [
+          472,
+          0,
+          [
+            "        if (PotionSlotClearing()) return \"waiting for the used potion to leave its slot\";"
+          ]
+        ],
+        [
+          505,
+          0,
+          [
+            "        if (PotionSlotClearing()) return; // Never cache the transient inventory between use and removal."
+          ]
+        ],
+        [
+          523,
+          1,
+          [
+            [
+              [
+                523,
+                0,
+                56
+              ],
+              " && lastStateTurn == DisplayTurn",
+              [
+                523,
+                56,
+                9
+              ]
+            ]
+          ]
+        ],
+        [
+          561,
+          1,
+          [
+            "        List<Skill> skills = GetSkills();",
+            [
+              [
+                561,
+                0,
+                22
+              ],
+              "untime",
+              [
+                561,
+                25,
+                13
+              ],
+              "RuntimeEnvironment.Snapshot);"
+            ],
+            [
+              [
+                561,
+                0,
+                19
+              ],
+              ",",
+              [
+                561,
+                19,
+                45
+              ]
+            ]
+          ]
+        ],
+        [
+          571,
+          0,
+          [
+            "        AppendGroundItems(sb, room);"
+          ]
+        ],
+        [
+          584,
+          0,
+          [
+            "        if (hero.TurnAroundIsFree && FreeFlipUsedField != null)",
+            [
+              95,
+              0,
+              9
+            ],
+            "            foreach (Skill skill in skills)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                if (skill is TwoFacedDancerSkill)",
+            [
+              303,
+              0,
+              17
+            ],
+            "                    sb.Append(\",\\\"freeFlipUsed\\\":\").Append(Bool((bool)FreeFlipUsedField.GetValue(skill)));",
+            "                    break;",
+            [
+              307,
+              0,
+              17
+            ],
+            [
+              308,
+              0,
+              13
+            ],
+            [
+              98,
+              0,
+              9
+            ]
+          ]
+        ],
+        [
+          602,
+          0,
+          [
+            "            ThornsEnemy thorns = enemy as ThornsEnemy;",
+            "            if (thorns != null)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                sb.Append(\",\\\"retaliation\\\":{\\\"damage\\\":\").Append(thorns.RetaliationDamage);",
+            "                sb.Append(\",\\\"effect\\\":\").Append(Str(thorns.RetaliationAttackEffect.ToString())).Append(\"}\");",
+            [
+              308,
+              0,
+              13
+            ]
+          ]
+        ],
+        [
+          630,
+          1,
+          [
+            [
+              [
+                630,
+                0,
+                32
+              ],
+              "skills)"
+            ]
+          ]
+        ],
+        [
+          651,
+          2,
+          []
+        ],
+        [
+          696,
+          0,
+          [
+            "    // Native traps have no metadata. Look on the trap itself, even if its owner died.",
+            "    // No assembly lookup or reference is required when Weapons Expanded is absent.",
+            "    private static void AppendTrapOwner(StringBuilder sb, Trap trap)",
+            [
+              43,
+              0,
+              5
+            ],
+            "        foreach (UnityEngine.Component component in trap.GetComponents<UnityEngine.Component>())",
+            [
+              95,
+              0,
+              9
+            ],
+            "            if (component == null) continue;",
+            "            Type type = component.GetType();",
+            "            if (type.FullName != \"Armas.MakibishiMetadata\") continue;",
+            "            FieldInfo field = type.GetField(\"EnemyOwned\", AnyInstance);",
+            "            // Unknown mod layout: retain the legacy trap record instead of guessing the owner.",
+            "            if (field == null || field.FieldType != typeof(bool)) return;",
+            "            sb.Append(\",\\\"makibishi\\\":true,\\\"enemyOwned\\\":\").Append(Bool((bool)field.GetValue(component)));",
+            [
+              159,
+              0,
+              19
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            "        sb.Append(\",\\\"makibishi\\\":false,\\\"enemyOwned\\\":false\");",
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    // The room registers a pickup only after initialization and removes it on collection.",
+            "    // Cell stays stable during the drop animation. Never export transient coordinates or IDs.",
+            "    private static string GroundItemJson(Pickup pickup, CombatGrid grid, bool canPickUp)",
+            [
+              43,
+              0,
+              5
+            ],
+            "        PotionPickup item = pickup as PotionPickup;",
+            "        if (item == null || !item.isActiveAndEnabled || item.Cell == null) return null;",
+            "        int cell = item.Cell.IndexInGrid;",
+            "        if (cell < 0 || cell >= grid.NCells || grid.Cells[cell] != item.Cell) return null;",
+            "        Potion potion = item.PotionPrefab;",
+            "        string name = potion != null ? potion.PotionEnum.ToString() : item.PickupEnum.ToString();",
+            "        bool expired = canPickUp && GroundContactExpired(item);",
+            "        return \"{\\\"cell\\\":\" + cell.ToString(CultureInfo.InvariantCulture) +",
+            "            \",\\\"name\\\":\" + Str(name) + \",\\\"canPickUp\\\":\" + Bool(canPickUp && potion != null && !expired) +",
+            "            (expired ? \",\\\"contactTimedOut\\\":true}\" : \"}\");",
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    private static string GroundItemsJson(Room room)",
+            [
+              43,
+              0,
+              5
+            ],
+            [
+              1099,
+              0,
+              57
+            ],
+            "        int slots = manager == null ? 0 : manager.NPotionsSlots;",
+            "        int count = manager == null ? 0 : manager.NPotions;",
+            "        bool canPickUp = manager != null && manager.CanPickUpPotion;",
+            "        List<string> entries = new List<string>();",
+            "        if (room.Pickups != null)",
+            [
+              95,
+              0,
+              9
+            ],
+            "            foreach (Pickup pickup in room.Pickups)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                try",
+            [
+              303,
+              0,
+              17
+            ],
+            "                    string entry = GroundItemJson(pickup, room.Grid, canPickUp);",
+            "                    if (entry != null) entries.Add(entry);",
+            [
+              307,
+              0,
+              17
+            ],
+            "                catch (Exception ex)",
+            [
+              303,
+              0,
+              17
+            ],
+            "                    if (instance != null) instance.ReportError(ex);",
+            [
+              307,
+              0,
+              17
+            ],
+            [
+              308,
+              0,
+              13
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            "        // Canonical order makes state comparisons stable and preserves identical drops.",
+            "        entries.Sort(StringComparer.Ordinal);",
+            "        return \",\\\"potionSlots\\\":\" + slots.ToString(CultureInfo.InvariantCulture) +",
+            "            \",\\\"potionCount\\\":\" + count.ToString(CultureInfo.InvariantCulture) +",
+            "            \",\\\"groundItems\\\":[\" + string.Join(\",\", entries.ToArray()) + \"]\";",
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    private static void AppendGroundItems(StringBuilder sb, Room room)",
+            [
+              43,
+              0,
+              5
+            ],
+            "        // Commit a complete JSON fragment only after all game API reads succeeded.",
+            "        try { sb.Append(GroundItemsJson(room)); }",
+            [
+              105,
+              0,
+              28
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            "            sb.Append(\",\\\"potionSlots\\\":0,\\\"potionCount\\\":0,\\\"groundItems\\\":[]\");",
+            [
+              1291,
+              0,
+              59
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    // Trap stores its placement in world coordinates. Preserve the nearest-cell calculation."
+          ]
+        ],
+        [
+          718,
+          1,
+          [
+            [
+              [
+                718,
+                0,
+                89
+              ],
+              ";"
+            ],
+            "            AppendTrapOwner(sb, trap);",
+            [
+              607,
+              0,
+              27
+            ]
+          ]
+        ],
+        [
+          1103,
+          1,
+          [
+            [
+              [
+                1103,
+                0,
+                30
+              ],
+              " && !potion.AlreadyUsed",
+              [
+                1103,
+                30,
+                21
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "solver/enemy_ai.py": {
+      "sha256": "ecf79585d39fa7adfbdfd8261a26bf4b8f449bb22ea907317a4e76a4407e5b2a",
+      "result": "872666c806a779a64e1cbda267c08404058ee3a2a848552e45692beb0f8d663b",
+      "edits": [
+        [
+          30,
+          0,
+          [
+            "    \"Kunai\": (2, list(range(1, 11)), True),  # Two separately targeted hits from the corrupted statue.",
+            "    \"TurnAround\": (1, [-1, 1], False),  # Statue's second arrow sequence hits both neighbours."
+          ]
+        ],
+        [
+          63,
+          1,
+          [
+            [
+              [
+                63,
+                0,
+                87
+              ],
+              "Curse\")}"
+            ]
+          ]
+        ]
+      ]
+    },
+    "solver/rules.py": {
+      "sha256": "3aac59a56fb6263b71cce92033acc336fa117d5a58dd4da244925aa93e250a18",
+      "result": "a3eeade4be6375e385b8588de632477098fd2d518ca6068d9074c521fade8ae2",
+      "edits": [
+        [
+          257,
+          0,
+          [
+            "    wave_limit_known: bool = False",
+            "    ground_items: list[dict] = field(default_factory=list)",
+            "    visible_slots: int | None = None",
+            "    visible_count: int | None = None",
+            "    special_enabled: bool = True",
+            "    phase_dash: bool | None = None",
+            "    sato_room: bool = False"
+          ]
+        ],
+        [
+          364,
+          1,
+          [
+            [
+              [
+                364,
+                0,
+                52
+              ],
+              "target_cel",
+              [
+                364,
+                62,
+                12
+              ],
+              "targetCell\"),"
+            ],
+            [
+              "                     ",
+              [
+                364,
+                51,
+                56
+              ]
+            ]
+          ]
+        ],
+        [
+          399,
+          0,
+          [
+            "        if enemy.kind == \"Warden\":",
+            "            # WardenEnemy.previousAttack is an AttackEnum, not a tile name.",
+            "            # Keep a named / queued tile for older logs and unknown enum values.",
+            "            if isinstance(last, int):",
+            "                last = {20: \"Curse\", 28: \"Summon\"}.get(last)",
+            "            if not last and memory.get(\"lastTilePlayed\") in (\"Curse\", \"Summon\"):",
+            "                last = memory[\"lastTilePlayed\"]"
+          ]
+        ],
+        [
+          426,
+          1,
+          [
+            [
+              [
+                426,
+                0,
+                50
+              ],
+              ",",
+              [
+                426,
+                54,
+                44
+              ],
+              "),"
+            ]
+          ]
+        ],
+        [
+          449,
+          1,
+          [
+            "            for shot in enemy.queue:",
+            "                if shot.name in (\"Volley\", \"SkyShot\", \"1701018\") and shot.target_cell is None:",
+            "                    shot.target_cell = hero.cell"
+          ]
+        ],
+        [
+          457,
+          1,
+          [
+            [
+              [
+                457,
+                0,
+                54
+              ],
+              [
+                457,
+                60,
+                10
+              ],
+              "),"
+            ],
+            [
+              "                    ",
+              [
+                457,
+                15,
+                63
+              ]
+            ],
+            [
+              "                         ",
+              [
+                457,
+                78,
+                37
+              ],
+              ")"
+            ]
+          ]
+        ],
+        [
+          468,
+          0,
+          [
+            "    held = len(row.get(\"enemies\") or []) if wave and wave.get(\"nextBlockedByCrowding\") else None",
+            "    limit_known = False",
+            "    # WavesFactory.ShogunCastle alternates 4 and 2 in the ten-wave arena.",
+            "    # Only use the published pattern if it agrees with current observed crowding.",
+            "    if (wave and not wave.get(\"isLast\") and wave.get(\"total\") == 10 and",
+            "            (row.get(\"progression\") or {}).get(\"location\") == \"ShogunCastle\"",
+            "            and type(wave.get(\"number\")) is int and \"nextBlockedByCrowding\" in wave):",
+            "        threshold = (row[\"cells\"] + 1) // 2 - (4 if wave[\"number\"] % 2 == 0 else 2) + 1",
+            "        if threshold > 0 and (len(row[\"enemies\"]) >= threshold) == bool(wave[\"nextBlockedByCrowding\"]):",
+            "            held, limit_known = threshold, True"
+          ]
+        ],
+        [
+          479,
+          1,
+          [
+            "        wave_held_at=held, wave_limit_known=limit_known,"
+          ]
+        ],
+        [
+          511,
+          0,
+          [
+            "        special_enabled=bool(special.get(\"enabled\", row[\"hero\"].get(\"special\", {}) is not None)),",
+            "        phase_dash=special.get(\"phaseDash\"),",
+            "        sato_room=row.get(\"room\") == \"SatoBossRoom\","
+          ]
+        ],
+        [
+          513,
+          0,
+          [
+            "        ground_items=[dict(x) for x in row.get(\"groundItems\") or []],",
+            "        visible_slots=row.get(\"potionSlots\"),",
+            "        visible_count=row.get(\"potionCount\"),"
+          ]
+        ],
+        [
+          517,
+          1,
+          [
+            [
+              [
+                517,
+                0,
+                93
+              ],
+              ","
+            ],
+            "                **{k: bool(t[k]) for k in (\"makibishi\", \"enemyOwned\") if k in t}}"
+          ]
+        ],
+        [
+          1482,
+          0,
+          [
+            "    if state.sato_room:",
+            "        return False  # Sato leaves the board between duels."
+          ]
+        ]
+      ]
+    }
+  }
+}
