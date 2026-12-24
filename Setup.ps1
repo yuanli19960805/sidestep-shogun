@@ -3,7 +3,7 @@
 param(
     [ValidateSet("Check","Build","Install","Remove")] [string]$Mode = "Check",
     [string]$GameDir,
-    [string]$CacheDir = (Join-Path $env:LOCALAPPDATA 'SidestepShogun\cache'),
+    [string]$CacheDir = [IO.Path]::Combine($env:LOCALAPPDATA, 'SidestepShogun', 'cache'),
     [switch]$Offline,
     [switch]$ReplaceLegacy
 )
@@ -13,9 +13,13 @@ $stamp = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
 $leaf = 'python-3.14.11-embed-amd64.zip'
 $base = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $nonce = 'sidestep-' + [Guid]::NewGuid().ToString('N')
-$work = Join-Path $base $nonce
+$work = [IO.Path]::Combine($base, $nonce)
+$originalModulePath = $env:PSModulePath
 $status = 1
 try {
+    # A launcher nested under pwsh can inherit modules for another PowerShell version.
+    # Use the matching inbox utilities for the installer and its children only.
+    $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
     if (![Environment]::Is64BitProcess) { throw '請使用 64 位元 Windows PowerShell。' }
     if (($Mode -in @('Install','Remove')) -and (Get-Process -Name ShogunShowdown -ErrorAction SilentlyContinue)) {
         throw '請先儲存進度並關閉將軍對決，再執行安裝或移除。'
@@ -61,5 +65,6 @@ finally {
             Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    $env:PSModulePath = $originalModulePath
 }
 exit $status
