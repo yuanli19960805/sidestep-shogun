@@ -1,5 +1,8 @@
 """Sidestep, Shogun! Windows installer entry point."""
 import argparse
+from contextlib import contextmanager
+import ctypes as C
+from hashlib import sha256
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,7 +11,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deploy
-from detect import (CSC, CORE, DATA, REFERENCES, check_driver, check_platform, describe_mods,
+from detect import (CSC, CORE, DATA, GAME, REFERENCES, check_driver, check_platform, describe_mods,
                     game_dir, loader_needed, require_closed)
 from sources import Cache, PLUGINS, REPO, compose, unpack
 
@@ -45,6 +48,31 @@ def build(game, cache, work, fresh):
     return stage
 
 
+@contextmanager
+def exclusive(game, *, writing=False):
+    # Serialize setup while building. Only deny launch during commit and rollback.
+    api = C.WinDLL("kernel32", use_last_error=True)
+    if writing:
+        api.CreateFileW.restype = C.c_void_p
+        handle = api.CreateFileW(str(game / GAME), 0x80000000, 0, None, 3, 0, None)
+        if handle == C.c_void_p(-1).value:
+            raise RuntimeError("無法獨占遊戲執行檔，請先關閉遊戲或其他安裝程式。")
+    else:
+        api.CreateMutexW.restype = C.c_void_p
+        key = sha256(str(game.resolve()).casefold().encode()).hexdigest()
+        C.set_last_error(0)
+        handle = api.CreateMutexW(None, 0, "Local\\SidestepSetup-" + key)
+        if not handle:
+            raise C.WinError(C.get_last_error())
+    try:
+        if not writing and C.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            raise RuntimeError("同一遊戲已有安裝或移除作業進行中。")
+        require_closed(game)
+        yield
+    finally:
+        api.CloseHandle(C.c_void_p(handle))
+
+
 def main(args=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", type=str.capitalize, choices=("Check", "Build", "Install", "Remove"))
@@ -54,12 +82,18 @@ def main(args=None):
     parser.add_argument("--replace-legacy", action="store_true")
     options = parser.parse_args(args)
     game = game_dir(options.game)
-    print("《將軍，借過！》  Sidestep, Shogun!", flush=True)
+    print(f"《將軍，借過！》  Sidestep, Shogun!  {deploy.RELEASE} Hyōshi", flush=True)
     print(f"已辨識遊戲位置  {game}", flush=True)
     if options.mode in ("Install", "Remove"):
-        require_closed()
+        with exclusive(game):
+            return run(options, game)
+    return run(options, game)
+
+
+def run(options, game):
     if options.mode == "Remove":
-        deploy.remove(game)
+        with exclusive(game, writing=True):
+            deploy.remove(game)
         return
     check_platform(game)
     describe_mods(game)
@@ -83,10 +117,10 @@ def main(args=None):
         if options.mode == "Build":
             print("完整試裝及 GPU 試算通過，未寫入遊戲目錄。")
             return
-        require_closed()
-        if loader_needed(game) != fresh:
-            raise RuntimeError("載入器狀態已變更，請重新執行。")
-        deploy.install(game, stage, options.replace_legacy)
+        with exclusive(game, writing=True):
+            if loader_needed(game) != fresh or deploy.receipt(game) != previous:
+                raise RuntimeError("載入器或安裝記錄已變更，請重新執行。")
+            deploy.install(game, stage, options.replace_legacy)
 
 
 if __name__ == "__main__":

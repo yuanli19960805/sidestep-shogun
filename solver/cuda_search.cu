@@ -1,6 +1,6 @@
 // A self-contained device search. Host code marshals the board and reads back the choice.
 enum { CELLS = 12, UNITS = 13, TILES = 10, RANGE = 24, ARENA_EFFECTS = 16, STACK = 3,
-       DEPTH = 16, ACTIONS = 2 * DEPTH, LIMIT = 5000, HASH = 16384 };
+       DEPTH = 24, MAIN_LIMIT = 16, ACTIONS = 2 * DEPTH, LIMIT = 5000, HASH = 16384 };
 enum Move { WAIT, LEFT, RIGHT, FLIP, LOAD, FIRE, FACE_LEFT, FACE_RIGHT };
 enum AttackKind { UNKNOWN, DIRECT, CHARGE, BACK_CHARGE, DASH, SHADOW_DASH, BACK_SHADOW_DASH,
     HAMMER, SMOKE, BO, SHADOW_KAMA, TURN, SAI, CROSSBOW, PATIENCE, LIGHTNING, SCAR,
@@ -18,7 +18,8 @@ enum Kind { HERO, ASHIGARU, YARI, GUARDIAN, TWIN, ARCHER, SNIPER, CHARGER, STRID
     PROGENY, SHIELDER, KABUKAI, SWAPPER, SHOGUN_SUMMONER, KOWA, STATUE, TWIN_MAIN, TWIN_SIDE,
     FUMIKO, BARU, IEYASU, HIDEYOSHI, NOBUNAGA, SATO, SHOGUN_ONE, SHOGUN_TWO, SOUL };
 enum { HEAVY = 1, FREEZABLE = 2, QUICK = 4, REACTIVE = 8, INANIMATE = 16, DOUBLE_ELITE = 32,
-    BOSS = 64, CORRUPTED = 128, CORRUPTED_ELITE = 256, HOVERING = 512, JITTE_PENDING = 1024, PLAYER_WALL = 2048 };
+    BOSS = 64, CORRUPTED = 128, CORRUPTED_ELITE = 256, HOVERING = 512, JITTE_PENDING = 1024, PLAYER_WALL = 2048,
+    HEAVY_ELITE = 8192 };
 enum Special { SWAP, SHOVE, THROW, PHASE, SWAP_TOSS, SHARP_TURN, ONI_LEAP, NO_SPECIAL };
 enum Potion { NONE, HEAL, COOL, MASS_POISON, MASS_CURSE, SHIELD, REFLECT, FREEZE, DICE };
 // Four basic moves, tile loads with queue replacements, and ordered volleys of up to three tiles.
@@ -58,6 +59,7 @@ struct Board {
     int scenario, chance_count, chance_span, first_span, unknown;
     int stock[9], drops[48], drop_count, bag_slots, bag_count, collected, picked_mask, uncertain_loot;
     int first_item, first_cell, acquired_value, opened_slot, spent_value, trade, consumptions, smoke_mask, statue_mode, statue_space;
+    int copy_slot, copy_weight; // one-based physical tile in this rollout, mass of the first random copy
 };
 struct Input {
     Board board;
@@ -65,7 +67,7 @@ struct Input {
     int standard[U_COUNT], kinds[96];
     int sniper, close, backstab, mono, dynamic, friendly, collision, swap_damage, swap_poison;
     int reactive, triple, recharge, kobushi, chilling_combo, curse_combo, curse_swap, free_flip, overflow_guard;
-    int central, chilling_blood, iron_skin, karma, mindfulness;
+    int central, chilling_blood, iron_skin, karma, mindfulness, mechanical_fixes, last_sato_tile;
 };
 struct MoveCode { int kind, a, b, c; };
 struct Events {
@@ -73,10 +75,18 @@ struct Events {
     int pending_ice, pending_curse, ice_picks, curse_picks, shield_breaks, revived, hero_tile, special_used, attack_id, blocked, hits;
 };
 struct Plan { MoveCode actions[ACTIONS]; int length, potion, lost, first_lost, clear, alive, score, shield_breaks,
-                                        first_shield_breaks, revived, root, special_steps, progress, first_progress, continued, statue_value, statue_fell;
+                                        first_shield_breaks, revived, root, special_steps, special_high, progress, first_progress, continued, statue_value, statue_fell;
     int hits, first_hits, turns, uses, split, span, horizon, boundary, model_unknown, urgent, readiness, complete, samples, scenario_index;
     int collected, pickup_mask, pickup_at, pickup_cell, pickup_type, secondary, secondary_at, trade, stock_gain, first_pickups, potion_healing;
-    unsigned char before[ACTIONS]; // low nibble = type, bit 4 = from a projected pickup
+    int response, light_cost, reply_partial, first_revived;
+    // During generation the same slot describes the public reveal at split.
+    int mass;
+    union { int clean_mass; unsigned reveal; };
+    union { int hit_mass; int draw_mass; };
+    int lost_mass;
+    // Up to six ordered doses before an action. Five bits each, including
+    // the projected-pickup flag. The live request commits one item only.
+    unsigned before[ACTIONS];
 };
 struct Opening { MoveCode first; int seconds; };
 struct Openings { Opening items[MAX_FIRST]; int count, pairs; };
@@ -86,6 +96,21 @@ struct RiskReport {
     int initial_alive, initial_hits, initial_lost, initial_shields, initial_revived, initial_uses;
     int initial_first_lost, initial_first_shields, wait_lost, wait_shields, peak, paired, width, replayed;
 };
+struct ExtraReport {
+    int flags, target, rounds, active, attempts, completed, deepest, next_due;
+    int improved, exposed, delayed, elite, cutoff, checked, partial, certified;
+    int stable, settled;
+    int layouts, reply_shield, width, pruned_lights;
+    int draws, draw_roots, draw_warnings, draw_trials;
+    int draw_partial, light_partial, light_audited;
+};
+struct HybridReport {
+    int tier, requested, nominal, time_scale, idle, remaining, warm, checked, warm_lanes;
+    int edges, selected, retained, merged, dominated, bounded, skipped, overflow, stochastic, invalid, avoided, unknown;
+    int prefix_actions, prefix_paid, truncated_at, lost_at, deepest_turns, max_nodes, tier_ms;
+    int short_edges, mid_edges, long_edges, scout_edges, potion_pairs, stalled_guard;
+    int recovered, gaps, full_frontiers, triple_moves, big_moves;
+};
 struct Output {
     Plan best;
     int count, full, clear, dead, first_available, first_covered, pairs_available, pairs_covered, potions_covered;
@@ -93,6 +118,8 @@ struct Output {
     int budget, attempts, duplicates, transitions, primary, siblings, review, extension, bundles, deferred, finalists, rechecked, compared_depth, peak_depth, roots_truncated, beam_promotions, incomplete, repeated, dice_trials, first_candidates, second_candidates, discarded, staged, safe_groups, min_reviews, max_reviews;
     Plan runner;
     RiskReport risk;
+    ExtraReport extra;
+    HybridReport hybrid;
     Plan plans[LIMIT];
     int table[HASH], pair_table[HASH], roots_seen[MAX_FIRST * POTION_ARMS];
 };
@@ -304,9 +331,9 @@ __device__ void freeze(Unit& target) {
 }
 __device__ void hit_effect(const Input& p, Board& b, int who, int to, int effect, Events& e);
 __device__ void hit(const Input& p, Board& b, int who, int to, int power, int start,
-                    bool directional, bool collision, bool mono, Events& e, bool nonlethal = false, bool axe_object = false);
+                    bool directional, bool collision, bool mono, Events& e, bool nonlethal = false, bool axe_object = false, bool synergy = true);
 __device__ void apply_hit(const Input& p, Board& b, int who, int to, int power, int start,
-                          bool directional, bool collision, bool mono, Events& e, bool nonlethal, bool axe_object) {
+                          bool directional, bool collision, bool mono, Events& e, bool nonlethal, bool axe_object, bool synergy) {
     Unit& target = b.units[to];
     if (target.hp <= 0) return;
     if (target.kind == NOBUNAGA && b.lights >= 0 && !(b.lights & (1 << target.cell))) return;
@@ -376,7 +403,7 @@ __device__ void apply_hit(const Input& p, Board& b, int who, int to, int power, 
         if (who == 0 && scores_as_enemy) ++e.shields;
         return;
     }
-    if (who == 0 && !collision) {
+    if (who == 0 && !collision && synergy) {
         int distance = mag(b.units[0].cell - target.cell);
         power += distance >= 4 ? p.sniper : 0;
         power += distance == 1 && b.units[0].cell == start ? p.close : 0;
@@ -384,7 +411,8 @@ __device__ void apply_hit(const Input& p, Board& b, int who, int to, int power, 
         power += mono ? p.mono : 0;
         power += to > 0 && directional && (start - target.cell) * target.facing < 0 ? p.backstab : 0;
         power += b.boosted ? p.dynamic : 0;
-    } else if (who > 0 && to > 0 && !collision) power += p.friendly;
+    } else if (who > 0 && to > 0 && !collision &&
+               !((b.units[who].flags | target.flags) & INANIMATE)) power += p.friendly;
     if (to == 0 && p.iron_skin && power > 1) --power;
     if (target.curse && power > 0) {
         power *= 2;
@@ -471,10 +499,10 @@ __device__ void apply_hit(const Input& p, Board& b, int who, int to, int power, 
     }
 }
 __device__ void hit(const Input& p, Board& b, int who, int to, int power, int start,
-                    bool directional, bool collision, bool mono, Events& e, bool nonlethal, bool axe_object) {
+                    bool directional, bool collision, bool mono, Events& e, bool nonlethal, bool axe_object, bool synergy) {
     // A blind adjacent miss can still trigger TonfaRuntime.CounterBlindMiss.
     if (who > 0 && b.units[who].blind && !collision && e.attack_id > 0 && b.units[who].hp > 0) {
-        apply_hit(p, b, who, to, power, start, directional, collision, mono, e, nonlethal, axe_object);
+        apply_hit(p, b, who, to, power, start, directional, collision, mono, e, nonlethal, axe_object, synergy);
         return;
     }
     const Unit& target = b.units[to];
@@ -485,7 +513,7 @@ __device__ void hit(const Input& p, Board& b, int who, int to, int power, int st
         if (attacker.kind == SOUL) for (int i = 0; i < attacker.count; ++i)
             retaliate |= p.defs[attacker.queue[i].id].kind == TRIAD;
     }
-    apply_hit(p, b, who, to, power, start, directional, collision, mono, e, nonlethal, axe_object);
+    apply_hit(p, b, who, to, power, start, directional, collision, mono, e, nonlethal, axe_object, synergy);
     if (retaliate && b.units[who].hp > 0) {
         hit(p, b, -1, who, target.retaliation, 0, false, false, false, e);
         hit_effect(p, b, -1, who, target.retaliation_effect, e);
@@ -543,7 +571,8 @@ __device__ void strike_cell(const Input& p, Board& b, int who, int cell, int dam
     if (target < 0) return;
     Unit& agent = b.units[target];
     if (heals_boss && (agent.flags & BOSS)) agent.hp = lo(agent.maximum, agent.hp + damage);
-    else hit(p, b, who, target, damage, 0, false, true, false, e);
+    // CorruptionAttackCombatTask.AttackInCell and Bomb.Explode use a non-collision Hit.
+    else hit(p, b, who, target, damage, 0, false, false, false, e);
 }
 __device__ unsigned long long add_cell(const Board& b, unsigned long long group, int cell) {
     if (!inside(b, cell)) return group;
@@ -661,6 +690,36 @@ __device__ int statue_space_at_summon(const Input& p,const Board& b) {
     }
     return space;
 }
+// A summon occurs before the next player decision. A fresh unit may
+// intercept a queued projectile, but its type and future movement are hidden.
+// Use all empty cells as a superset of the legal Wave spawn positions.
+// Only stop when every such cell currently lies in the projectile's path.
+__device__ bool statue_spawn_boundary(const Input& p,const Board& b) {
+    unsigned open=0;
+    for (int c=0;c<b.cells;++c) if (at(b,c)<0) open|=1u<<c;
+    if (!open) return false;
+    for (int i=1;i<b.count;++i) {
+        const Unit& boss=b.units[i];
+        if (boss.kind!=STATUE || !on_board(boss) || boss.action==FIRE) continue;
+        for (int j=0;j<=boss.count;++j) {
+            int id=j<boss.count ? boss.queue[j].id : (boss.action==LOAD ? boss.next : -1);
+            if (id<0) continue;
+            const Attack& shot=p.defs[id];
+            if (!shot.first || !(named(p,id,U_ARROW) || named(p,id,U_SHURIKEN) ||
+                                 named(p,id,U_HOOK) || shot.kind==KUNAI)) continue;
+            unsigned path=0;
+            for (int k=0;k<shot.count;++k) {
+                int c=boss.cell+boss.facing*shot.offsets[k];
+                if (!inside(b,c)) continue;
+                int target=at(b,c);
+                if (!target && (path&open)==open) return true;
+                if (target>=0) break;
+                path|=1u<<c;
+            }
+        }
+    }
+    return false;
+}
 __device__ void fire_one(const Input& p, Board& b, int who, Shot shot, bool mono, Events& e) {
     if (p.defs[shot.id].kind == TWIN_DRAW) {
         b.unknown |= 256;
@@ -677,8 +736,10 @@ __device__ void fire_one(const Input& p, Board& b, int who, Shot shot, bool mono
         return;
     }
     if (actor.kind == SATO && a.kind == UNKNOWN) sato_unresolved(b);
-    if (a.kind==SUMMON && actor.kind==SUMMONER && b.statue_mode && !(b.unknown&2))
+    if (a.kind==SUMMON && actor.kind==SUMMONER && b.statue_mode && !(b.unknown&2)) {
         b.statue_space=statue_space_at_summon(p,b);
+        if (b.statue_space>=0 && statue_spawn_boundary(p,b)) b.wave_landed=1;
+    }
     if (a.kind == UNKNOWN || a.kind == SUMMON || a.kind == MIRROR_COPY || a.kind == MAKU_TILE || a.kind == PULSE) {
         // Contents of unrevealed summons and copied weapons cannot certify a win.
         b.unknown |= a.kind == SUMMON ? 2 : 4;
@@ -1136,7 +1197,9 @@ __device__ void fire_one(const Input& p, Board& b, int who, Shot shot, bool mono
                 if (neighbor >= 0) {
                     int saved = e.attack_id;
                     e.attack_id = 0; // BlazingSuiseiExplosion is explicitly excluded.
-                    hit(p, b, who, neighbor, 2, start, a.direction, false, mono, e);
+                    // BlazingSuiseiExplosion.Hit(2, false, false, false, false, "").
+                    // Shield, Iron Skin and curse still apply. Hero damage skills do not.
+                    hit(p, b, who, neighbor, 2, start, false, false, false, e, false, false, false);
                     e.attack_id = saved;
                 }
             }
@@ -1433,6 +1496,32 @@ __device__ unsigned sato_hand(const Input& p, const Board& b) {
         if (!queued(b,j) && sato_value(p,b.tiles[j].shot.id) != -1) mask |= 1u << j;
     return mask;
 }
+// KabukaiEnemy.GetPseudorandomTileToCopy: the nominal weights 1, 1/3
+// and 0.1 are represented by 30, 10 and 3. An exact physical repeat
+// overrides the range test. Never substitute a matching weapon name.
+__device__ int copy_base(const Input& p,const Board& b,int slot) {
+    const Attack& a=p.defs[b.tiles[slot].shot.id];
+    for (int i=0;i<a.count;++i) if (a.offsets[i]<=-3 || a.offsets[i]>=3) return 10;
+    return 30;
+}
+__device__ int copy_mass(const Input& p,const Board& b,unsigned mask,int first,int second) {
+    if (p.last_sato_tile< -1 || p.last_sato_tile>=b.tiles_count) return 0;
+    int last=b.copy_slot?b.copy_slot-1:p.last_sato_tile;
+    int base=copy_base(p,b,first);
+    int mass=first==last?3:base;
+    if (second<0) return mass;
+    mass*=second==first?3:copy_base(p,b,second);
+    // Conditional second-draw denominator = sum(base) - base(first) + 3.
+    // At most two such denominators exist. Multiply by the *other* one
+    // for a common denominator, omitted when all ranges share a weight.
+    int sum=0,other=0;
+    for (;mask;mask&=mask-1u) {
+        int w=copy_base(p,b,__ffs((int)mask)-1);
+        sum+=w;
+        if (w!=base) other=w;
+    }
+    return other ? mass*(sum-other+3) : mass;
+}
 __device__ void sato_copy(const Input& p, Board& b, Unit& boss) {
     const unsigned mask = sato_hand(p,b);
     const int n = __popc(mask);
@@ -1456,11 +1545,14 @@ __device__ void sato_copy(const Input& p, Board& b, Unit& boss) {
         b.first_span = b.chance_span = variants;
         ++b.chance_count;
     }
+    int first=-1,slot=-1;
     for (int k=0; k<draws; ++k) {
         unsigned options = mask;
         for (int skip=choice%n; skip>0; --skip) options &= options-1u;
         choice /= n;
-        Shot copy = b.tiles[__ffs((int)options)-1].shot;
+        slot=__ffs((int)options)-1;
+        if (!k) first=slot;
+        Shot copy = b.tiles[slot].shot;
         copy.value = sato_value(p,copy.id);
         copy.target = -1;
         if (copy.value < 0) {
@@ -1469,6 +1561,9 @@ __device__ void sato_copy(const Input& p, Board& b, Unit& boss) {
         }
         boss.queue[boss.count++] = copy;
     }
+    if (variants>1 && (draws==2)==!!(boss.flags&CORRUPTED))
+        b.copy_weight=copy_mass(p,b,mask,first,draws==2?slot:-1);
+    b.copy_slot=slot+1; // A forced single-card copy also changes the next roll.
 }
 __device__ bool hold_in_hand(const Board& b) {
     for (int i = 0; i < b.tiles_count; ++i) if (!queued(b, i)) return true;
@@ -1546,7 +1641,7 @@ __device__ int soul_choice(const Input& p, Board& b, Unit& soul, int previous) {
     }
     return WAIT;
 }
-__device__ int enemy_choice(const Input& p, Board& b, int index, int previous) {
+__device__ __noinline__ int enemy_choice(const Input& p, Board& b, int index, int previous) {
     Unit& e = b.units[index];
     if (e.kind == SOUL) return soul_choice(p, b, e, previous);
     if (e.ice || e.stun || e.kind == WALL || e.kind == THORNS) return WAIT;
@@ -1667,7 +1762,6 @@ __device__ int enemy_choice(const Input& p, Board& b, int index, int previous) {
         if (can_retreat) return away;
         if (!facing) return face;
         if (!e.count) {
-            if (!e.shield && e.last < 0) return WAIT;
             if (!e.shield && !named(p, e.last, U_SHIELD)) return set_tile(e, tile[U_SHIELD]);
             if (corrupt && !clear && !corruption_active(b)) return set_tile(e, wave_tile(p, b, e));
             return set_tile(e, tile[U_SMOKE]);
@@ -1800,7 +1894,19 @@ __device__ int enemy_choice(const Input& p, Board& b, int index, int previous) {
         if (threatening(p, b, index, target, true)) return FIRE;
         if (!facing) return face;
         if (previous == FIRE) return corrupt ? (clear ? toward : WAIT) : away;
-        if (!e.count) return set_tile(e, tile[U_UNKNOWN]);
+        if (!e.count) {
+            // The actual card is unobserved. Only the reply audit supplies
+            // concrete alternatives. Do not promote a stress case to an intent.
+            if (corrupt && !b.wave_landed && !(b.unknown&256)) {
+                for (int j=1;j<p.board.count;++j) {
+                    const Unit& shown=p.board.units[j];
+                    if (shown.kind!=NOBUNAGA || shown.count || shown.action==LOAD || shown.action==FIRE) continue;
+                    b.unknown|=256;
+                    return set_tile(e,tile[U_UNKNOWN]);
+                }
+            }
+            return set_tile(e, tile[U_UNKNOWN]);
+        }
         if (valued && clear) return striking(p, b, index, target, toward, away);
         return holds(p, e, U_SUMMON) ? FIRE : WAIT;
     }
@@ -1946,7 +2052,8 @@ __device__ void soul_turn(const Input& p, Board& b, int index, Events& events) {
     if (!(soul.flags & HOVERING)) {
         if (soul.ai_flag != 1) return;
         soul.flags |= HOVERING;
-        soul.ai_flag = soul.ice = soul.poison = soul.curse = 0;
+        soul.ai_flag=0;
+        if (!p.mechanical_fixes) soul.ice=soul.poison=soul.curse=0;
         if (soul.phase == 1 && soul.hp < soul.maximum / 2) {
             soul.phase = 2;
             soul_pattern(soul, 3);
@@ -1969,7 +2076,7 @@ __device__ void soul_turn(const Input& p, Board& b, int index, Events& events) {
         soul.first_turn = 0;
     }
 }
-__device__ void finish(const Input& p, Board& b, MoveCode move, bool swapped) {
+__device__ void finish(const Input& p, Board& b, MoveCode move, bool swapped, bool score_only) {
     b.boosted = 0;
     b.units[0].guard = 0;
     int extra = p.mindfulness && move.kind == WAIT;
@@ -1980,9 +2087,13 @@ __device__ void finish(const Input& p, Board& b, MoveCode move, bool swapped) {
     }
     if (!swapped) b.swap_charge = lo(b.swap_cooldown, b.swap_charge + 1 + extra);
     int next = 1;
-    for (int i = 1; i < b.count; ++i) if (b.units[i].hp > 0) b.units[next++] = b.units[i];
+    for (int i = 1; i < b.count; ++i) if (b.units[i].hp > 0) {
+        if (next != i) b.units[next] = b.units[i];
+        ++next;
+    }
     b.count = next;
     for (int i = 2; i < b.count; ++i) {
+        if (b.units[i].cell >= b.units[i-1].cell) continue;
         Unit u = b.units[i]; int j = i;
         while (j > 1 && u.cell < b.units[j - 1].cell) { b.units[j] = b.units[j - 1]; --j; }
         b.units[j] = u;
@@ -2001,6 +2112,20 @@ __device__ void finish(const Input& p, Board& b, MoveCode move, bool swapped) {
     }
     for (int i = 1; i < b.count; ++i) {
         Unit& e = b.units[i];
+        // A discarded scoring probe does not consume intent-only changes.
+        // Keep the full pass for mixed boards, whose AI can change the board.
+        score_only &= (e.kind >= ASHIGARU && e.kind <= WARDEN) ||
+                      e.kind == PROGENY || e.kind == WALL || e.kind == THORNS;
+        // BossRoom.ProcessTurn runs after status effects and before DecideNextAction.
+        // Kowa counts himself. Missing clock in an older log means a possible summon.
+        if (e.kind == KOWA && b.units[0].hp > 0 && !b.won &&
+            b.count - 1 < (e.ai_full > 0 ? e.ai_full : 3)) {
+            if (e.ai_wait > 0) --e.ai_wait;
+            if (e.ai_wait <= 0) {
+                b.unknown |= 1;  // A reinforcement boundary, never a completed boss phase.
+                b.wave_landed = 1; // Re-read the new layout before the next input.
+            }
+        }
         e.moved = 0;
         e.guard = 0;
         if (e.ice > 0) --e.ice;
@@ -2008,7 +2133,7 @@ __device__ void finish(const Input& p, Board& b, MoveCode move, bool swapped) {
         if (e.blind > 0) --e.blind;
         for (int k = 0; k < e.count; ++k) if (p.defs[e.queue[k].id].kind == PATIENCE) ++e.queue[k].value;
     }
-    for (int i = 1; i < b.count; ++i) {
+    for (int i = 1; !score_only && i < b.count; ++i) {
         Unit& e = b.units[i];
         if (e.flags & HOVERING) continue;
         int previous = e.action;
@@ -2026,7 +2151,8 @@ __device__ void finish(const Input& p, Board& b, MoveCode move, bool swapped) {
     sato_intermission(b);
     if (b.count == 1 && (b.wave == 999 || b.last) && !(b.unknown & 16)) b.won = 1;
 }
-__device__ __noinline__ void step(const Input& p, Board& b, MoveCode move, Events& e) {
+__device__ __noinline__ void step(const Input& p, Board& b, MoveCode move, Events& e, bool score_only=false) {
+    bool solo_nobu=b.count==2 && b.units[1].kind==NOBUNAGA;
     if (p.free_flip && move.kind == FLIP) {
         if (b.free_flip_used) b.units[0].curse = 1;
         hero_flip(p, b, e);
@@ -2095,15 +2221,20 @@ __device__ __noinline__ void step(const Input& p, Board& b, MoveCode move, Event
         const Attack& def = p.defs[tile];
         int effect = (a.flags & DOUBLE_ELITE) && !(a.kind == GRAPPLER && tile == p.standard[U_HOOK]) &&
             !(a.kind == SHADOW_DASHER && tile == p.standard[U_CHARGE]) &&
+            !(a.kind == KABUKAI && def.kind == MIRROR_COPY) &&
             !(a.kind == WARDEN && tile == p.standard[U_CURSE]) ? DOUBLE : def.effect;
+        if ((a.flags & CORRUPTED) && ((a.kind == KOWA && def.kind == SMOKE) ||
+                (a.kind == REI && def.kind == SUMMON))) effect = DOUBLE;
+        if (solo_nobu && a.kind==NOBUNAGA && def.kind==SUMMON) effect=DOUBLE;
         if (a.kind == SATO && def.kind == MIRROR_COPY)
             effect = (a.flags & CORRUPTED) ? DOUBLE : PLAIN;
         a.queue[a.count++] = {tile, def.value, def.target, effect};
         if (def.kind == UNKNOWN) b.unknown |= 4;
         if (a.next >= 0) a.last = a.next;
     }
-    if (soul >= 0) soul_turn(p, b, soul, e);
-    for (int i = 0; i < b.count; ++i) if (on_board(b.units[i]) && b.units[i].poison > 0) {
+    if (soul >= 0 && !p.mechanical_fixes) soul_turn(p, b, soul, e);
+    for (int i = 0; i < b.count; ++i) if (b.units[i].poison>0 && (on_board(b.units[i]) ||
+           (p.mechanical_fixes && i==soul && b.units[i].hp>0))) {
         hit(p, b, -1, i, 1, 0, false, false, false, e);
         --b.units[i].poison;
     }
@@ -2114,6 +2245,9 @@ __device__ __noinline__ void step(const Input& p, Board& b, MoveCode move, Event
     // Agent.ProcessEndOfTurnStatusEffects ticks poison then ice.
     if (b.units[0].ice > 0) --b.units[0].ice;
     strike_hazards(p, b, hazards_before, e);
+    // MechanicalFixes preserves statuses during ascent and ticks airborne
+    // poison in ProcessEndOfTurnTasks before the boss processes its turn.
+    if (soul >= 0 && p.mechanical_fixes) soul_turn(p,b,soul,e);
     if (b.lights >= 0) for (int i = 1; i < b.count; ++i) {
         const Unit& u = b.units[i];
         if (u.kind != NOBUNAGA || u.hp <= 0) continue;
@@ -2134,7 +2268,7 @@ __device__ __noinline__ void step(const Input& p, Board& b, MoveCode move, Event
         b.previous_hp = u.hp;
     }
     if (b.drop_count) collect_here(b); // including forced displacements
-    finish(p, b, move, swapped);
+    finish(p, b, move, swapped, score_only);
 }
 
 // A lone statue cannot be swapped. Do not infer uselessness merely from the
@@ -2235,7 +2369,10 @@ __device__ void record_move(Plan& route, const Board& board, MoveCode move, cons
                             int depth, bool track_progress) {
     int turn = route.length++;
     route.actions[turn] = move;
-    if (event.special_used) route.special_steps |= (int)(1u << turn);
+    if (event.special_used) {
+        int& bits=turn<32?route.special_steps:route.special_high;
+        bits |= (int)(1u << (turn&31));
+    }
     route.hits += event.hits;
     route.uses = board.consumptions;
     route.collected = board.collected;
@@ -2250,6 +2387,19 @@ __device__ void record_move(Plan& route, const Board& board, MoveCode move, cons
     if (!turn) route.first_hits = event.hits;
     if (board.chance_count && !route.split) {
         route.split = turn + 1;
+        // Distinct masks certify distinguishable observations. A collision
+        // only disables pooling, never grants a hidden choice to the policy.
+        unsigned seen=0;
+        for (int j=1;j<board.count;++j) {
+            const Unit& u=board.units[j];
+            if (!on_board(u) || !inside(board,u.cell)) continue;
+            if (u.ice) seen|=1u<<u.cell;
+            if (u.curse) seen|=1u<<(CELLS+u.cell);
+            if (u.kind==SATO) for (int t=0;t<u.count;++t)
+                seen=seen*16777619u+(unsigned)(u.queue[t].id*16+u.queue[t].effect);
+        }
+        route.reveal=seen;
+        route.draw_mass=board.chance_count==1?board.copy_weight:0;
         // No observation is available between callbacks from the same volley.
         // Branch all combined draws up to a bounded joint support. A larger
         // support or a later command with new randomness stays explicitly open.
@@ -2259,6 +2409,8 @@ __device__ void record_move(Plan& route, const Board& board, MoveCode move, cons
     route.boundary = board.wave_landed;
     route.lost += event.lost;
     route.revived += event.revived;
+    if (!route.turns || (route.turns==1 && !(move.kind==FLIP && board.free_flip_used)))
+        route.first_revived+=event.revived;
     route.shield_breaks += event.shield_breaks;
     if (route.turns == 1 && !(move.kind==FLIP && board.free_flip_used)) {
         route.first_hits += turn ? event.hits : 0;
@@ -2316,15 +2468,29 @@ __device__ bool exposed(const Board& b) {
         if (b.units[i].action==FIRE && b.units[i].ice<=1 && on_board(b.units[i])) return true;
     return false;
 }
+// Discarded probes never escape or participate in whole-object comparisons.
+// Only active array elements can be read. Every new slot is assigned on append.
+__device__ void copy_probe(Board& dst,const Board& src) {
+    for (int i=0;i<src.count;++i) dst.units[i]=src.units[i];
+    for (int i=0;i<src.tiles_count;++i) dst.tiles[i]=src.tiles[i];
+    for (int i=0;i<src.trap_count;++i) dst.traps[i]=src.traps[i];
+    for (int i=0;i<src.hazard_count;++i) dst.hazards[i]=src.hazards[i];
+    const int off=(int)((const char*)&src.count-(const char*)&src);
+#if defined(__clang__) && !defined(__CUDACC__)
+    __builtin_memcpy((char*)&dst+off,(const char*)&src+off,sizeof(Board)-off);
+#else
+    memcpy((char*)&dst+off,(const char*)&src+off,sizeof(Board)-off);
+#endif
+}
 struct Choices {
     const Input& p; const Board& board; int wanted, seen, count;
     Rated best[6]; Rated requested; unsigned seed; MoveCode sampled; int trials, seek, watch;
     __device__ __noinline__ void operator()(MoveCode move) {
-        Board next = board; Events e = {};
+        Board next; copy_probe(next,board); Events e = {};
         // A rollout policy sees the board only. It cannot see the future outcome selector.
         next.scenario = 0;
         ++trials;
-        step(p, next, move, e);
+        step(p, next, move, e, !watch);
         if (!acceptable(next, move, e)) return;
         int score = position(next) + 24 * e.damage + 58 * e.kills + e.shields * 8 + e.reload * 8 + e.heal * 45 +
             (next.won || (next.count == 1 && next.wave_landed && !(next.units[0].flags & SATO_ROOM)) ? 500 : 0);
@@ -2414,13 +2580,27 @@ __device__ bool can_change_board(const Input& p, int option) {
     return option>0 && option<DICE && b.stock[option] && b.bag_count>=b.bag_slots &&
            b.units[0].hp<b.units[0].maximum && b.drop_count && target_distance(b,HEAL)<=CELLS;
 }
+// Valid second moves are already enumerated in v8_openings. Keep their
+// exact order, including queue indices, for fixed two-action prefixes.
+enum { SAVED_SECONDS=64 };
+struct Seconds { unsigned short commands[SAVED_SECONDS]; };
+__device__ unsigned short save_move(MoveCode m) {
+    return (unsigned short)(m.kind+16*(m.a+1)+256*(m.b+1)+4096*(m.c+1));
+}
+__device__ MoveCode saved_move(unsigned short v) {
+    return {v&15,((v>>4)&15)-1,((v>>8)&15)-1,((v>>12)&15)-1};
+}
 struct CountMoves {
     const Input& p; const Board& board; int count, trials;
+    Seconds* cache;
     __device__ __noinline__ void operator()(MoveCode move) {
-        Board next = board; Events e = {};
+        Board next; copy_probe(next,board); Events e = {};
         ++trials;
-        step(p, next, move, e);
-        if (acceptable(next, move, e)) ++count;
+        step(p, next, move, e, true);
+        if (acceptable(next, move, e)) {
+            if (cache && count<SAVED_SECONDS) cache->commands[count]=save_move(move);
+            ++count;
+        }
     }
 };
 struct FindOpenings {
@@ -2531,16 +2711,77 @@ extern "C" __global__ void recheck_plan(const Input* input, const Openings* pool
 }
 // Compare whole rows. A short wave clear is neither a completed run nor evidence
 // that an unobserved reinforcement will be harmless. No score can buy survival.
+// Mixed-radix lexicographic order for one observable history, from most
+// important to least: death, revivals, hits, gross HP lost, shields broken. Different
+// histories take a maximum; only successive events on the same branch add.
+// Saturate each digit independently so that two blocked attacks can never
+// become damage, and a revival cannot change into a fatality by summation.
+enum { HEALTH_UNIT=256, HIT_UNIT=HEALTH_UNIT*1024, RAISE_UNIT=HIT_UNIT*256, FATAL_UNIT=RAISE_UNIT*4,
+       NO_REPLY=FATAL_UNIT*2 };
+__device__ int harm(bool death,int raises,int hp,int shields,int hits=0) {
+    return (death?FATAL_UNIT:0)+lo(3,raises)*RAISE_UNIT+lo(255,hits)*HIT_UNIT+lo(1023,hp)*HEALTH_UNIT+lo(255,shields);
+}
+__device__ int charge(const Board& board,const Events& event) {
+    return harm(board.units[0].hp<=0,event.revived,event.lost,event.shield_breaks,event.hits);
+}
+__device__ int plus_harm(int a,int b) {
+    if (!b) return a;
+    if (!a) return b;
+    if (a>=NO_REPLY || b>=NO_REPLY) return NO_REPLY;
+    return harm((a|b)&FATAL_UNIT,((a/RAISE_UNIT)&3)+((b/RAISE_UNIT)&3),
+                ((a/HEALTH_UNIT)&1023)+((b/HEALTH_UNIT)&1023),(a&255)+(b&255),
+                ((a/HIT_UNIT)&255)+((b/HIT_UNIT)&255));
+}
+__device__ int plan_cost(const Plan& a) { return harm(!a.alive,a.revived,a.lost,a.shield_breaks,a.hits); }
+__device__ int protected_cost(const Plan& a) {
+    int actual=plus_harm(plan_cost(a),a.light_cost);
+    if (!a.response) return actual;
+    int opening=harm(false,a.first_revived,a.first_lost,a.first_shield_breaks,a.first_hits);
+    return hi(actual,plus_harm(opening,a.response));
+}
+__device__ bool checked_reply(const Plan& a) { return !a.reply_partial && !protected_cost(a); }
+__device__ int protected_shields(const Plan& a) { return protected_cost(a)&255; }
+__device__ int compare_replies(const Plan& a,const Plan& b) {
+    if (!(a.response|b.response|a.light_cost|b.light_cost|a.reply_partial|b.reply_partial)) return 0;
+    int x=protected_cost(a),y=protected_cost(b);
+    if (x!=y) return x<y?1:-1;
+    if (!!a.reply_partial!=!!b.reply_partial) return a.reply_partial?-1:1;
+    return 0;
+}
+__device__ bool unhurt(const Plan& p) { return p.alive && !p.revived && !p.hits && !p.lost; }
+__device__ bool solved_unhurt(const Plan& p) {
+    return p.complete && unhurt(p) && !(p.model_unknown&~64) &&
+           !p.reply_partial && protected_cost(p)<HEALTH_UNIT;
+}
+// A resolved uniform group competes with other groups or a single line.
+// Unknown weights use their worst representative, never a sampled average.
+// Survival, revivals, robust replies and any cycle guards are checked first.
+__device__ int compare_chance(const Plan& a,const Plan& b) {
+    // A second unresolved roll is not evidence for a safe continuation.
+    if ((a.samples>1 || b.samples>1) && ((a.model_unknown^b.model_unknown)&8)) return a.model_unknown&8 ? -1:1;
+    if (!(a.mass|b.mass)) return 0;
+    const long long m=hi(1,a.mass), n=hi(1,b.mass);
+    long long d=(a.mass?a.clean_mass:unhurt(a))*n-(b.mass?b.clean_mass:unhurt(b))*m;
+    if (!d) d=(b.mass?b.hit_mass:b.hits)*m-(a.mass?a.hit_mass:a.hits)*n;
+    if (!d) d=(b.mass?b.lost_mass:b.lost)*m-(a.mass?a.lost_mass:a.lost)*n;
+    return (d>0)-(d<0);
+}
 __device__ int compare_plan(const Plan& a, const Plan& b, bool progress) {
+    if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a)?1:-1;
+    int robust=compare_replies(a,b);
+    if (robust) return robust;
     if (a.alive != b.alive) return a.alive - b.alive;
     if (!a.alive && a.turns != b.turns) return a.turns - b.turns;
-    // A repeated observable cycle with no progress is unresolved, never a safe win.
-    if (progress && makes_progress(a) != makes_progress(b)) return makes_progress(a) ? 1 : -1;
-
+    if (a.revived != b.revived) return b.revived - a.revived;
+    int chance=compare_chance(a,b);
+    if (chance) return chance;
     if (a.hits != b.hits) return b.hits - a.hits;
     if (a.lost != b.lost) return b.lost - a.lost;
     if (a.shield_breaks != b.shield_breaks) return b.shield_breaks - a.shield_breaks;
-    if (a.revived != b.revived) return b.revived - a.revived;
+    // A repeated board is a reason to accelerate equally safe progress.
+    // The hard delay limit is checked separately against the whole pool.
+    if (progress && !a.boundary && !b.boundary && !a.split && !b.split &&
+        makes_progress(a)!=makes_progress(b)) return makes_progress(a)?1:-1;
     // Charge every use. Credit one useful replacement when a full inventory
     // would otherwise lose the more valuable visible drop at room exit.
     int spent_a=a.uses-a.trade, spent_b=b.uses-b.trade;
@@ -2601,7 +2842,7 @@ template<class T> __device__ bool same_turn_data(const T& a, const T& b) {
     return true;
 }
 __device__ __noinline__ void prefer_plain_turn(const Input& p, const Openings* pools, Plan& plan) {
-    if (!plan.length || plan.secondary_at == 1) return;
+    if (!plan.length || plan.secondary_at == 1 || plan.before[0]) return;
     MoveCode shot = plan.actions[0];
     if (shot.kind != FIRE || shot.a < 0 || shot.b >= 0 || shot.c >= 0) return;
     const Board& initial = p.board;
@@ -2639,6 +2880,7 @@ __device__ __noinline__ void prefer_plain_turn(const Input& p, const Openings* p
         for (int k = plan.length; k > 1; --k) plan.actions[k] = plan.actions[k - 1];
         ++plan.length;
         plan.actions[1] = wait;
+        plan.special_high = (int)(((unsigned)plan.special_high << 1) | ((unsigned)plan.special_steps >> 31));
         plan.special_steps = (int)((unsigned)plan.special_steps << 1);
         if (plan.split) ++plan.split;
         for (int k=plan.length-1;k>1;--k) plan.before[k]=plan.before[k-1];
@@ -2703,10 +2945,10 @@ struct CommittedTurn {
     const Input& p; const Board& board; int risk; int* trials; int prior_lost, prior_revived;
     __device__ __noinline__ void operator()(MoveCode move) {
         if (risk == 0) return;
-        Board after = board;
+        Board after; copy_probe(after,board);
         Events event = {};
         ++*trials;
-        step(p, after, move, event);
+        step(p, after, move, event, true);
         if (!acceptable(after, move, event)) return;
         if (after.chance_count || (after.unknown & (2|4|8|16|128|256))) return; // no speculative D6 certificate
         event.lost+=prior_lost;
@@ -2719,7 +2961,7 @@ __device__ __noinline__ int best_committed_risk(const Input& p, const Board& boa
     legal(board, best, !p.free_flip);
     if (p.free_flip && best.risk && !board.units[0].ice && !board.units[0].stun) {
         ++trials;
-        Board turned = board;
+        Board turned; copy_probe(turned,board);
         Events event = {};
         step(p, turned, {FLIP, -1, -1, -1}, event);
         if (turned.invalid || turned.chance_count || (turned.unknown & (2|4|8|16|128|256))) return best.risk;
@@ -2821,7 +3063,9 @@ extern "C" __global__ void inspect_step(const Input* input, Board* out, Events* 
     Board board = input->board;
     Events outcome = {};
     potion(*input, board, option);
-    step(*input, board, move, outcome);
+    // A negative move is a diagnostics-only request to stop between a
+    // consumable and the next observed decision (no elapsed game turn).
+    if (move.kind>=0) step(*input, board, move, outcome);
     *out = board;
     *events = outcome;
 }
@@ -2830,27 +3074,30 @@ extern "C" __global__ void inspect_step(const Input* input, Board* out, Events* 
 // F9 decision pipeline. All counts, pruning and comparisons are device-side.
 // Each slot buys one path to a terminal state, a visible wave boundary or the
 // common horizon. Legal move probes are additionally reported as transitions.
-enum { ROUTES = 3600, ROOTS = MAX_FIRST * POTION_ARMS, FINALISTS = 4, HISTORY = 32 };
+enum { ROUTES = 5000, ROOTS = MAX_FIRST * POTION_ARMS, FINALISTS = 4, HISTORY = 32 };
 enum { PRIMARY = 0, REVIEW = 1, EXTEND = 2 };
 struct Request {
     Input data;
     Plan hint;
-    int depth, budget, fast, force_progress, seq, turn, room, prev_action, reset, held_count;
+    int depth, budget, fast, force_progress, seq, turn, room, prev_action, reset, held_count, speed;
 };
 struct Journal {
     Input boards[HISTORY];
     int turns[HISTORY];
     int size, head, last_seq, turn, room, hp, shield, repeating, potion_count, facing, stalled;
-    Plan previous;
+    int deadline;
+    Plan previous, alternatives[3];
+    int n_alternatives;
 };
 struct Lane {
     Board board;
     Plan plan;
     unsigned rng;
-    int root_slot, wanted, search_id, protected_path, greedy, forced, trials, stage, seek, item_mode;
+    int root_slot, wanted, search_id, protected_path, greedy, forced, trials, stage, seek, item_mode, seed_index;
 };
 struct Partner { int parent, outcome; };
-enum { RESCUE_WIDTH=2048, RESCUE_EDGES=24576 };
+enum { BASE_WIDTH=2048, RESCUE_WIDTH=4096, RESCUE_EDGES=49152,
+       TRIPLES=DICE*DICE*DICE, BIG_SETS=64, OPEN_SETS=TRIPLES+BIG_SETS*6 };
 struct RiskEdge { int parent, extra; MoveCode move; };
 struct RiskWork {
     Plan base;
@@ -2858,8 +3105,41 @@ struct RiskWork {
     int ends[RESCUE_WIDTH], counts[RESCUE_WIDTH];
     RiskEdge edge[RESCUE_EDGES];
     int total, n, width, target;
+    int heads[RESCUE_WIDTH*2], link[RESCUE_WIDTH];
+    int eligible, rejected, cut, undecided, chance, policy, high_time, low_time, materialized;
+    int roots, paired, opening_ends[OPEN_SETS], opening_masks[OPEN_SETS];
+    int slot_ref[RESCUE_EDGES], holes[RESCUE_WIDTH], gaps;
 };
+struct DrawAudit { int draws, worst, trials, partial; };
+// Rei's shown Charge sequence is LOAD, WAIT, LOAD DragonPunch, FIRE.
+// Restrict to three live enemies: BackCharge (and its Summon replacement)
+// is then illegal. A first-turn flip by Rei is not yet a reveal.
+enum { REI_CAP=128 };
+__device__ int rei_index(const Board& b) {
+    if (b.count!=4) return 0;
+    for (int k=1;k<b.count;++k) if (!on_board(b.units[k]) || friendly_object(b.units[k]) ||
+        (b.units[k].flags&INANIMATE)) return 0;
+    for (int j=1;j<b.count;++j) {
+        const Unit& u=b.units[j];
+        if (u.kind==REI && (u.flags&CORRUPTED) && !u.count && on_board(u)) return j;
+    }
+    return 0;
+}
+__device__ bool rei_escape(const Input& p) {
+    const Board& b=p.board;
+    if (!b.smoke_mask || !b.queued || p.free_flip || b.count!=4) return false;
+    int i=rei_index(b);
+    if (!i || b.units[i].action==LOAD || b.units[i].action==FIRE || b.units[i].first_turn) return false;
+    for (int j=0;j<b.queued;++j) if (b.smoke_mask&(1<<b.queue[j])) return true;
+    return false;
+}
+__device__ __noinline__ DrawAudit hidden_draw(const Input& p,const Board& b);
 struct Work {
+    DrawAudit audits[ROOTS];
+    // One legal Flip per item arm. Its audit is keyed by the first paid
+    // command, not the zero-turn prefix. Share these results across routes.
+    DrawAudit after_flip[POTION_ARMS][SAVED_SECONDS];
+    int paid_count[POTION_ARMS];
     Lane lanes[2][ROUTES];
     Plan rows[ROUTES]; // primary or current round, followed by its reserved siblings
     int jobs[ROOTS], rank[ROOTS], root_winner[ROOTS], probes[ROOTS];
@@ -2871,8 +3151,12 @@ struct Work {
     int extra, focus_n, depth, goal, more, repeat, dice_budget, prior_root, guard_count;
     int best, runner, comparison_depth, extend_previous, roots[ROOTS];
     int stats[16], scratch[HASH];
-    Plan prior;
+    Plan prior, seeds[3];
+    int seed_count, matched;
     RiskWork rescue;
+    int scout, stalled, due;
+    Plan confirmed, trial;
+    Seconds seconds[ROOTS];
 };
 extern "C" __global__ void layout(unsigned long long* result) {
     if (blockIdx.x || threadIdx.x) return;
@@ -2895,9 +3179,50 @@ __device__ bool exact_input(const Input& lhs, const Input& rhs) {
     }
     return true;
 }
+__device__ __noinline__ bool agrees_with_prediction(const Input& previous,const Input& fresh,const Plan& old) {
+    Input after=previous;
+    Board& b=after.board;
+    if (old.potion) potion(previous,b,old.potion);
+    else {
+        Events e={};
+        step(previous,b,old.actions[0],e);
+        if (!acceptable(b,old.actions[0],e)) return false;
+    }
+    // Generated chance outcomes, unobserved reinforcements and contested
+    // loot must never carry an old plan across an information boundary.
+    if (finished(b) || b.invalid || b.unknown || b.chance_count || b.uncertain_loot) return false;
+    // Clear only inactive storage and private route bookkeeping. Keep the
+    // whole observed turn state including charges, stock and intents.
+    for (int i=b.count;i<UNITS;++i) b.units[i]={};
+    for (int i=0;i<b.count;++i) {
+        for (int j=b.units[i].count;j<STACK;++j) b.units[i].queue[j]={};
+        b.units[i].moved=0;
+    }
+    for (int j=b.queued;j<STACK;++j) b.queue[j]=0;
+    for (int j=b.trap_count;j<ARENA_EFFECTS;++j) b.traps[j]={};
+    for (int j=b.hazard_count;j<ARENA_EFFECTS;++j) b.hazards[j]={};
+    int drops=0;
+    for (int j=0;j<b.drop_count;++j) if (b.drops[j]) b.drops[drops++]=b.drops[j];
+    for (int j=drops;j<b.drop_count;++j) b.drops[j]=0;
+    b.drop_count=drops;
+    b.collected=b.picked_mask=b.first_item=b.first_cell=b.acquired_value=b.opened_slot=0;
+    b.spent_value=b.trade=b.consumptions=b.statue_space=0;
+    return exact_input(after,fresh);
+}
+__device__ void suffix_seed(const Plan& old,int played,Plan& seed) {
+    seed.length=(old.split?old.split:old.length)-played;
+    for (int k=0;k<seed.length;++k) {
+        seed.actions[k]=old.actions[played+k];
+        seed.before[k]=k ? old.before[played+k] : 0;
+    }
+    seed.potion=old.before[played]&15;
+    seed.before[0]=old.before[played]>>5;
+}
 __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
     w.prior = q.hint;
+    w.seed_count=w.matched=0;
     w.repeat = q.force_progress;
+    w.scout=w.stalled=0; w.due=q.depth;
     if (q.seq < 0 || q.turn < 0) return;
     int hp=0, shield=0;
     const Board& b=q.data.board;
@@ -2906,8 +3231,11 @@ __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
         shield+=!!b.units[i].shield;
     }
     bool rewind = q.reset || !h.size || q.seq<h.last_seq || q.turn<h.turn || h.room!=q.room;
+    if (!rewind && h.previous.length && h.previous.potion!=DICE && q.seq>h.last_seq)
+        w.matched=agrees_with_prediction(h.boards[(h.head+HISTORY-1)%HISTORY],q.data,h.previous);
     if (rewind || hp<h.hp || (hp==h.hp && shield<h.shield)) {
         h.size=h.head=h.repeating=h.stalled=0;
+        h.deadline=0;
         if (rewind) h.previous.length=0;
     }
     if (!h.size || h.last_seq!=q.seq) {
@@ -2916,15 +3244,18 @@ __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
         // the choices. A repeated free-action position is a cycle as well.
         for (int i=0;i<h.size;++i)
             if ((h.turns[i]!=q.turn || h.size>1) && exact_input(q.data,h.boards[i])) h.repeating=1;
-        if (h.stalled>=DEPTH && (q.data.board.wave<=0 || q.data.board.wave==999)) h.repeating=1;
+        if (h.stalled>=DEPTH) h.repeating=1;
         h.boards[h.head]=q.data;
         h.turns[h.head]=q.turn;
         h.head=(h.head+1)%HISTORY;
         h.size=lo(HISTORY,h.size+1);
     }
     w.repeat |= h.repeating;
+    w.stalled=h.stalled;
+    w.due=lo(q.depth,hi(1,DEPTH-h.stalled));
+    if (h.deadline>0) w.due=lo(w.due,hi(1,h.deadline-q.turn));
     const Plan& old=h.previous;
-    if (!w.prior.length && !rewind && old.length && q.seq>h.last_seq && old.potion!=DICE) {
+    if (!w.prior.length && w.matched) {
         int played=-1;
         if (old.potion) {
             int remaining = (q.held_count >> ((old.potion-1)*4)) & 15;
@@ -2932,19 +3263,19 @@ __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
         } else {
             int action=old.actions[0].kind;
             bool turned=action==FLIP && (q.prev_action==FACE_LEFT || q.prev_action==FACE_RIGHT || q.prev_action==FLIP);
-            bool free_flip=turned && q.turn==h.turn && b.free_flip_used && b.units[0].facing!=h.facing;
-            if ((q.prev_action==action || turned) && (q.turn==h.turn+1 || free_flip)) played=1;
+            // A free turn leaves hero.action at the previous PAID action.
+            bool free_flip=action==FLIP && q.data.free_flip && q.turn==h.turn &&
+                           b.free_flip_used && b.units[0].facing!=h.facing;
+            if (((q.prev_action==action || turned) && q.turn==h.turn+1) || free_flip) played=1;
         }
         // An observed draw invalidates all continuation hints after its reveal.
         if (played>=0 && old.length>played && (!old.split || played<old.split)) {
-            w.prior.length=(old.split ? old.split : old.length)-played;
-            for (int k=0;k<w.prior.length;++k) {
-                w.prior.actions[k]=old.actions[played+k];
-                w.prior.before[k]=k ? old.before[played+k] : 0;
+            suffix_seed(old,played,w.prior);
+            for (int j=0;j<h.n_alternatives;++j) {
+                const Plan& v=h.alternatives[j];
+                if (v.length>played && (!v.split || played<v.split))
+                    suffix_seed(v,played,w.seeds[w.seed_count++]);
             }
-            // At the next observed decision a scheduled use must qualify as
-            // an actual opening arm on the fresh inventory and current board.
-            w.prior.potion=old.before[played]&15;
         }
     }
     h.last_seq=q.seq; h.turn=q.turn; h.room=q.room; h.hp=hp; h.shield=shield;
@@ -2956,6 +3287,56 @@ struct RawMoves {
         if (list.count<MAX_FIRST) list.items[list.count++]={m,-1};
     }
 };
+// A free Monk kick can require an empty turn away from the target first.
+// Only extend the chain if one of the next two flips really connects.
+// The actual edge is still simulated separately, including curse and counters.
+__device__ __noinline__ bool kick_in_reach(const Input& p,const Board& b) {
+    if (!p.free_flip || b.special!=SHARP_TURN || b.units[0].ice || b.units[0].stun) return false;
+    Board t=b;
+    for (int k=0;k<2;++k) {
+        Events ev={};
+        step(p,t,{FLIP,-1,-1,-1},ev);
+        if (t.invalid || t.units[0].hp<=0) return false;
+        if (ev.damage || ev.kills || ev.shields) return true;
+        if (t.chance_count || finished(t) || (t.unknown&~64)) return false;
+    }
+    return false;
+}
+// A full routing buffer may still leave a few kicks. Only displace a
+// surviving plan when the remaining deterministic sequence was checked
+// all the way to victory. Never store or publish an overlong route.
+__device__ __noinline__ bool kicks_finish(const Input& p,const Board& b) {
+    Board t=b;
+    for (int k=0;k<ACTIONS;++k) {
+        if (t.units[0].ice || t.units[0].stun) return false;
+        Events ev={};
+        step(p,t,{FLIP,-1,-1,-1},ev);
+        if (t.invalid || t.chance_count || t.unknown || t.units[0].hp<=0 ||
+            ev.hits || ev.lost || ev.revived || ev.shield_breaks) return false;
+        if (finished(t)) return t.won;
+    }
+    return false;
+}
+// A new observation is not a new turn. A second free flip incurs a curse
+// and normally just undoes the first flip. Keep real Monk kicks and a
+// strictly safer committed response if a fresh board requires one.
+__device__ __noinline__ bool can_open_flip(const Input& p,const Board& b) {
+    if (!p.free_flip || !b.free_flip_used) return true;
+    if (b.units[0].ice || b.units[0].stun) return false;
+    Board after=b;
+    Events ev={};
+    step(p,after,{FLIP,-1,-1,-1},ev);
+    if (after.invalid) return false;
+    if (b.special==SHARP_TURN && (ev.damage || ev.kills || ev.shields || kick_in_reach(p,b))) return true;
+    if (after.chance_count || after.unknown&(2|4|8|16|128|256)) return false;
+    int trials=0;
+    CommittedTurn current={p,b,UNKNOWN_RISK,&trials,0,0};
+    legal(b,current,false);
+    if (!current.risk || current.risk==UNKNOWN_RISK) return false;
+    CommittedTurn flipped={p,after,current.risk,&trials,ev.lost,ev.revived};
+    legal(after,flipped,false);
+    return flipped.risk<current.risk;
+}
 extern "C" __global__ void v8_begin(const Request* req, Openings* pools, Work* w, Output* out, Journal* history) {
     int arm=threadIdx.x;
     if (!arm) journal_begin(*req,*history,*w);
@@ -2966,7 +3347,7 @@ extern "C" __global__ void v8_begin(const Request* req, Openings* pools, Work* w
     Board board=p.board;
     potion(p,board,arm);
     RawMoves visitor={pool};
-    legal(board,visitor,true);
+    legal(board,visitor,can_open_flip(p,board));
 }
 extern "C" __global__ void v8_openings(const Request* req, Openings* pools, Work* work) {
     int id=blockIdx.x*blockDim.x+threadIdx.x;
@@ -2982,12 +3363,51 @@ extern "C" __global__ void v8_openings(const Request* req, Openings* pools, Work
     work->probes[id]=1;
     if (!acceptable(b,entry.first,event)) return;
     entry.seconds=0;
+    if (p.board.lights>=0 || (!req->fast && rei_escape(p))) work->audits[id]=hidden_draw(p,b);
     // The second action is not chosen before a random effect is visible.
     if (finished(b) || b.chance_count) return;
-    CountMoves moves={p,b,0,0};
+    CountMoves moves={p,b,0,0,&work->seconds[id]};
     legal(b,moves,!p.free_flip || entry.first.kind!=FLIP);
     entry.seconds=moves.count;
     work->probes[id]+=moves.trials;
+    if (p.board.lights>=0 && p.free_flip && entry.first.kind==FLIP && b.free_flip_used) {
+        // Lanes are populated by v8_seed only after this kernel finishes.
+        // Reuse a distinct board per legal root to avoid another 5 KiB frame.
+        static_assert(ROOTS<=2*ROUTES,"temporary root board capacity");
+        Board& next=work->lanes[id/ROUTES][id%ROUTES].board;
+        for (int k=0;k<lo(moves.count,SAVED_SECONDS);++k) {
+            copy_probe(next,b);
+            Events e={};
+            step(p,next,saved_move(work->seconds[id].commands[k]),e);
+            work->after_flip[arm][k]=hidden_draw(p,next);
+        }
+    }
+}
+__device__ void count_audit(ExtraReport& x,const DrawAudit& audit) {
+    x.draws=hi(x.draws,audit.draws);
+    x.draw_roots+=(audit.draws>0 || audit.partial);
+    x.draw_warnings+=audit.worst>0;
+    x.draw_trials+=audit.trials;
+    x.draw_partial+=audit.partial;
+}
+__device__ void attach_draw(const Work& w,Plan& v) {
+    if (!v.length) return;
+    if (!(v.model_unknown&256) && !w.audits[w.roots[v.root]].trials) return;
+    // The root already includes its opening potion. Any further pre-turn
+    // potion, stochastic prefix or missing cache entry is a different state.
+    if (v.before[0] || v.split==1) { v.reply_partial|=1; return; }
+    int id=w.roots[v.root],arm=id/MAX_FIRST;
+    const DrawAudit* audit=w.audits+id;
+    if (v.actions[0].kind==FLIP && w.paid_count[arm]>=0) {
+        if (v.length<2 || v.before[1] || v.split==2) { v.reply_partial|=1; return; }
+        int count=w.paid_count[arm];
+        int k=0;
+        for (;k<count;++k) if (same_move(saved_move(w.seconds[id].commands[k]),v.actions[1])) break;
+        if (k>=count) { v.reply_partial|=1; return; }
+        audit=&w.after_flip[arm][k];
+    }
+    v.response=audit->worst;
+    if (audit->partial || !audit->draws) v.reply_partial|=1;
 }
 __device__ int dice_size(const Input& p) {
     if (!(p.board.potions & (1<<DICE)) || dice_frees_slot(p.board)) return 0;
@@ -2995,7 +3415,44 @@ __device__ int dice_size(const Input& p) {
     for (int i=1;i<p.board.count;++i) count*=reroll_options(p.board,i).count;
     return count;
 }
-extern "C" __global__ void v8_pack(const Request* req, Openings* pools, Work* w, Output* o) {
+// Budget a position after observing its actual branching factor. The host
+// supplies timing feedback only. A tight clock never suppresses an item arm,
+// an enemy reveal, or a danger escalation.
+__device__ void allocate_search(Request& q,const Work& w,Output& o) {
+    HybridReport& x=o.hybrid;
+    const Board& b=q.data.board;
+    x.requested=q.budget;
+    x.time_scale=q.speed ? q.speed : 100;
+    x.idle=w.stalled;
+    x.remaining=hi(0,DEPTH-w.stalled);
+    x.stalled_guard=w.repeat;
+    x.nominal=q.depth;
+    if (q.fast || !w.firsts) return;
+    int threats=0, elite=0, boss=0, foes=0, hp=0;
+    for (int j=1;j<b.count;++j) {
+        const Unit& u=b.units[j];
+        if (!on_board(u) || friendly_object(u)) continue;
+        ++foes; hp+=u.hp+!!u.shield;
+        boss|=u.flags&BOSS;
+        elite+=!!(u.flags&(QUICK|REACTIVE|HEAVY_ELITE|DOUBLE_ELITE|CORRUPTED_ELITE));
+        if (u.action==FIRE || (u.count && u.ice<=1) || u.kind==PROGENY) ++threats;
+    }
+    bool danger=w.repeat || w.stalled>=8 || w.combos || boss || b.lights>=0 || b.statue_mode ||
+                b.units[0].hp<=2 || threats>=2 || elite>=2 || hp>=12;
+    bool dense=threats || elite || b.drop_count || b.hazard_count || b.trap_count ||
+               foes>=3 || hp>6 || w.firsts>=32 || w.pairs>=260;
+    int tier=danger ? 3 : dense ? 2 : (foes>1 || hp>3 || w.firsts>12 || w.pairs>88) ? 1 : 0;
+    int target=tier==3?5000:tier==2?3456:tier==1?2112:960;
+    int floor=hi(640,hi(w.firsts*3,lo(ROUTES,(w.firsts+w.pairs+8)*2)));
+    if (tier<3) target=hi(floor,target*x.time_scale/100);
+    if (!w.pairs && !w.combos && !b.bag_count) target=hi(256,w.firsts*3);
+    q.budget=lo(q.budget,((target+63)/64)*64);
+    q.depth=tier>=2?12:tier==1?10:8;
+    x.tier=tier;
+    x.tier_ms=tier==3?1050:tier==2?550:tier==1?260:100;
+    x.nominal=q.depth;
+}
+extern "C" __global__ void v8_pack(Request* req, Openings* pools, Work* w, Output* o) {
     if (threadIdx.x || blockIdx.x) return;
     const Input& p=req->data;
     w->phase=PRIMARY; w->depth=w->goal=req->depth; w->limit=req->budget;
@@ -3011,7 +3468,10 @@ extern "C" __global__ void v8_pack(const Request* req, Openings* pools, Work* w,
         int cards=__popc(sato_hand(p,p.board));
         copy_span=(u.flags&CORRUPTED) ? cards*cards : cards;
         w->sato_draw=(u.action==FIRE && holds(p,u,U_COPY_MIRROR));
-        w->combos=1;
+        // Sato calls GetPseudorandomTileToCopy with lastTileCopied.
+        // Unknown identity or multiple bosses require worst-case comparison.
+        w->combos=(w->combos<=1 && p.last_sato_tile>=-1 &&
+                   p.last_sato_tile<p.board.tiles_count) ? 3:2;
     }
     o->budget=req->budget; o->repeated=w->repeat; o->compared_depth=req->depth;
     int faces=dice_size(p);
@@ -3019,6 +3479,7 @@ extern "C" __global__ void v8_pack(const Request* req, Openings* pools, Work* w,
     if (faces) o->dice_outcomes=faces;
     for (int arm=0;arm<POTION_ARMS;++arm) {
         Openings& list=pools[arm];
+        w->paid_count[arm]=-1;
         int seen=0;
         for (int k=0;k<list.count;++k) {
             int id=arm*MAX_FIRST+k;
@@ -3028,6 +3489,15 @@ extern "C" __global__ void v8_pack(const Request* req, Openings* pools, Work* w,
             if (entry.seconds<0) { ++o->discarded; continue; }
             list.items[seen]=entry;
             int root=arm*MAX_FIRST+seen++;
+            w->roots[root]=id;
+            if (p.board.lights>=0 || (!req->fast && rei_escape(p))) {
+                count_audit(o->extra,w->audits[id]);
+                if (p.free_flip && entry.first.kind==FLIP) {
+                    w->paid_count[arm]=lo(entry.seconds,SAVED_SECONDS);
+                    for (int k=0;k<lo(entry.seconds,SAVED_SECONDS);++k)
+                        count_audit(o->extra,w->after_flip[arm][k]);
+                }
+            }
             w->root_winner[root]=-1;
             if (arm==w->prior.potion && w->prior.length && same_move(w->prior.actions[0],entry.first)) w->prior_root=root;
             w->jobs[w->firsts]=root;
@@ -3040,6 +3510,23 @@ extern "C" __global__ void v8_pack(const Request* req, Openings* pools, Work* w,
     o->first_available=w->firsts;
     o->pairs_available=w->pairs;
     o->second_candidates=o->transitions-o->first_candidates;
+    allocate_search(*req,*w,*o);
+    w->depth=w->goal=w->comparison_depth=o->compared_depth=req->depth;
+    w->limit=o->budget=req->budget;
+    w->dice_budget=faces<=req->budget/5 ? faces : 0;
+    o->hybrid.warm=w->prior_root>=0;
+    o->hybrid.checked=w->matched;
+    int confirmed=0;
+    for (int j=0;j<w->seed_count;++j) {
+        Plan& a=w->seeds[j];
+        Openings& group=pools[a.potion];
+        for (int k=0;k<group.count;++k) if (same_move(group.items[k].first,a.actions[0])) {
+            a.root=a.potion*MAX_FIRST+k;
+            if (confirmed!=j) w->seeds[confirmed]=a;
+            ++confirmed; break;
+        }
+    }
+    w->seed_count=confirmed;
     int basic=req->budget*60/100;
     int plus=req->budget/5-w->dice_budget;
     w->base_cap=basic+plus;
@@ -3131,7 +3618,7 @@ __device__ void close_plan(Plan& r, const Board& b, int depth) {
     r.horizon=depth; r.samples=1;
     r.readiness=readiness(b);
     r.score+=position(b) + r.readiness - r.turns*3 + 16*b.units[0].hp - 22*r.urgent;
-    if (r.boundary && !b.won && !(b.units[0].flags & SATO_ROOM)) r.model_unknown|=1;
+    if (r.boundary && !b.won && !(b.units[0].flags & SATO_ROOM) && !b.lights_guessed) r.model_unknown|=1;
     // Without projected contact there is no reason to spend a no-op D6.
     if (b.invalid || (!finished(b) && r.turns<depth) || (r.potion==DICE && !r.collected)) r.length=0;
 }
@@ -3162,20 +3649,22 @@ __device__ void start_line(const Input& p,Lane& f,int root,int second,unsigned s
 // even when the player originally held an item of the same type.
 __device__ bool from_drop(const Input& p,const Plan& r,int item) {
     int held=p.board.stock[item]-(r.potion==item);
-    for (int j=0;j<r.length && held>0;++j) held-=r.before[j]==item;
+    for (int j=0;j<=r.length && j<ACTIONS && held>0;++j)
+        for (unsigned doses=r.before[j];doses;doses>>=5) held-=(doses&31u)==(unsigned)item;
     return held<=0;
 }
 __device__ bool may_use(const Input& p,const Board& b,const Plan& r,int item) {
     if (item<=0 || item>=DICE || !b.stock[item] || !b.bag_count) return false;
     if ((b.uncertain_loot&(1<<item)) && from_drop(p,r,item)) return false;
-    // The only additional dose before the opening move is a new pickup.
-    if (!r.length && (!r.potion || !(b.picked_mask&(1<<item)) || !from_drop(p,r,item))) return false;
+    // The second dose is conditional on the observed inventory after the
+    // first. A fresh request is still required between the two uses.
+    if (!r.length && (!r.potion || r.potion==DICE)) return false;
     return usable_potion(p,b,item) ||
            (b.bag_count==b.bag_slots && b.drop_count && b.units[0].hp<b.units[0].maximum &&
             target_distance(b,HEAL)<=CELLS);
 }
 __device__ bool take_item(const Input& p,Board& b,Plan& r,int item) {
-    if (r.length>=ACTIONS || r.before[r.length] || !may_use(p,b,r,item)) return false;
+    if (r.length>=ACTIONS || (r.before[r.length]>>25) || !may_use(p,b,r,item)) return false;
     bool picked=(b.picked_mask&(1<<item)) && from_drop(p,r,item);
     int hp=b.units[0].hp;
     if (picked && b.trade && b.opened_slot==-item && b.stock[item]==1) {
@@ -3183,9 +3672,17 @@ __device__ bool take_item(const Input& p,Board& b,Plan& r,int item) {
     }
     potion(p,b,item);
     if (b.invalid) return false;
-    r.before[r.length]=(unsigned char)(item+(picked?16:0));
+    unsigned doses=r.before[r.length];
+    int off=0;
+    for (unsigned d=doses;d;d>>=5) off+=5;
+    r.before[r.length]=doses | ((unsigned)(item+(picked?16:0))<<off);
     if (picked && !r.secondary) { r.secondary=item; r.secondary_at=r.length+1; }
     r.potion_healing+=b.units[0].hp-hp;
+    return true;
+}
+__device__ bool take_sequence(const Input& p,Board& b,Plan& r,unsigned doses) {
+    for (;doses;doses>>=5)
+        if (!take_item(p,b,r,doses&15)) return false;
     return true;
 }
 __device__ int planned_response(const Input& p,const Board& b,const Plan& r,int mode,int seek,unsigned rng) {
@@ -3207,16 +3704,17 @@ __device__ int planned_response(const Input& p,const Board& b,const Plan& r,int 
 }
 
 __device__ __noinline__ void advance_line(const Input& p,const Openings* pools,Lane& f,int until,int target,
-                                         const Plan* hint,int force_count,bool strict) {
+                                         const Plan* hint,int force_count,bool strict,const Work* cache=0) {
     Board& b=f.board; Plan& r=f.plan;
     while (!finished(b) && !b.invalid && r.turns<until && r.length<ACTIONS) {
         int k=r.length;
         bool admitted=hint && k<force_count;
         // A forced prefix replays the exact timing, including deliberate
         // omissions. Revalidate against the inventory before each action.
-        int extra=admitted ? (hint->before[k]&15) :
+        int extra=admitted ? hint->before[k] :
                   (k<2 && f.protected_path && f.wanted>=0 ? 0 : planned_response(p,b,r,f.item_mode,f.seek,f.rng));
-        if (extra && !take_item(p,b,r,extra)) {
+        if (extra && !take_sequence(p,b,r,extra)) {
+            if (r.before[k]) { b.invalid=1; break; }
             if (strict) { b.invalid=1; break; }
             force_count=f.forced=k; r.continued=0;
         }
@@ -3236,15 +3734,22 @@ __device__ __noinline__ void advance_line(const Input& p,const Openings* pools,L
             if (!forced) {
                 int wanted=k==1 ? f.wanted : -1;
                 int watch=r.turns+1<target && f.stage==EXTEND;
-                Choices v={p,b,wanted,0,0,{},{},random_number(f.rng),{},0,f.seek,watch};
-                legal(b,v,!free_turn);
-                f.trials+=v.trials;
-                if (!v.count) { b.invalid=1; break; }
+                unsigned selector=random_number(f.rng);
                 unsigned draw=random_number(f.rng)%100;
-                int rank=f.greedy || draw<42 ? 0 : draw<64 ? 1 : draw<77 ? 2 : draw<86 ? 3 : draw<93 ? 4 : 5;
-                if (wanted>=0 && wanted<v.seen) move=v.requested.move;
-                else if (!f.greedy && draw>=95) move=v.sampled;
-                else move=v.best[lo(rank,v.count-1)].move;
+                if (cache && wanted>=0 && wanted<SAVED_SECONDS && !r.before[0] && !r.before[1] &&
+                    !b.scenario && !b.chance_count && !r.split &&
+                    wanted<pools[r.potion].items[r.root%MAX_FIRST].seconds) {
+                    move=saved_move(cache->seconds[cache->roots[r.root]].commands[wanted]);
+                } else {
+                    Choices v={p,b,wanted,0,0,{},{},selector,{},0,f.seek,watch};
+                    legal(b,v,!free_turn);
+                    f.trials+=v.trials;
+                    if (!v.count) { b.invalid=1; break; }
+                    int rank=f.greedy || draw<42 ? 0 : draw<64 ? 1 : draw<77 ? 2 : draw<86 ? 3 : draw<93 ? 4 : 5;
+                    if (wanted>=0 && wanted<v.seen) move=v.requested.move;
+                    else if (!f.greedy && draw>=95) move=v.sampled;
+                    else move=v.best[lo(rank,v.count-1)].move;
+                }
             }
         }
         Events e={};
@@ -3271,14 +3776,21 @@ extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work
         int slot=(int)(policy_seed(id,0)%(unsigned)w->pairs);
         root=nth_pair(*w,slot,second);
     } else root=w->jobs[id%w->firsts];
-    bool use_hint=!protect && id==w->n-1 && w->prior_root>=0;
-    if (use_hint) root=w->prior_root;
+    int idx=w->n-id-1;
+    bool use_hint=!protect && idx<=w->seed_count && w->prior_root>=0;
+    const Plan* seed=use_hint && idx?&w->seeds[idx-1]:&w->prior;
+    if (use_hint) {
+        root=idx?seed->root:w->prior_root;
+        second=-1;
+        atomicAdd(&o->hybrid.warm_lanes,1);
+    }
     Lane f;
     start_line(req->data,f,root,second,policy_seed(id,0),PRIMARY,id<w->firsts,w->goal);
     f.protected_path=protect || use_hint || f.seek;
-    f.forced=use_hint ? w->prior.length : 0;
+    f.seed_index=use_hint ? idx:0;
+    f.forced=use_hint ? seed->length : 0;
     f.plan.continued=use_hint;
-    advance_line(req->data,pools,f,3,w->goal,&w->prior,f.forced,false);
+    advance_line(req->data,pools,f,3,w->goal,seed,f.forced,false,w);
     atomicAdd(&o->transitions,f.trials);
     f.trials=0;
     w->lanes[0][id]=f;
@@ -3316,7 +3828,8 @@ extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Wor
         atomicAdd(&o->beam_promotions,1);
     }
     int until=stage==0 ? 6 : w->goal;
-    advance_line(req->data,pools,f,until,w->goal,&w->prior,f.forced,false);
+    const Plan* seed=f.seed_index ? &w->seeds[f.seed_index-1]:&w->prior;
+    advance_line(req->data,pools,f,until,w->goal,seed,f.forced,false);
     atomicAdd(&o->transitions,f.trials); f.trials=0;
     if (!stage) w->lanes[1][id]=f;
     else {
@@ -3348,7 +3861,10 @@ __device__ int find_slot(const Plan& p,const int* table,const Plan* rows,bool pa
         // Distinct stressed outcomes can use identical commands. Keep the
         // outcome as part of full-line equality, never of opening coverage.
         bool same_row = old.length==p.length && old.scenario_index==p.scenario_index &&
-                        old.split==p.split && old.span==p.span && old.model_unknown==p.model_unknown;
+                        old.split==p.split && old.span==p.span && old.model_unknown==p.model_unknown &&
+                        old.mass==p.mass && (!p.split || (old.complete==p.complete && old.clear==p.clear &&
+                        !!old.progress==!!p.progress)) && (!p.mass || (old.clean_mass==p.clean_mass &&
+                        old.hit_mass==p.hit_mass && old.lost_mass==p.lost_mass));
         if ((pair || same_row) && same_prefix(p,old,len)) break;
         at=(at+1)&(HASH-1);
     }
@@ -3447,48 +3963,81 @@ __device__ void rank_final(Work& w,Output& o) {
     for (int k=0;k<FINALISTS && chosen[k]>=0;++k) w.focus[w.focus_n++]=chosen[k];
     w.best=chosen[0]; w.runner=chosen[1];
 }
-// Once Sato's copies appear, the next move can depend on their identities.
-// For identical commitments, keep the best tested continuation separately
-// for each ordered reveal. The usual whole-group comparison then takes the
-// worst reveal. No suffix is used for a different opening or a hidden draw.
-__device__ __noinline__ void sato_responses(Work& w) {
-    for (int i=0;i<w.firsts;++i) w.scratch[w.jobs[i]]=-1;
+// Prefix equality includes all purchases and moves up to and including
+// the reveal. Distinct public outcomes may then use different suffixes.
+// A sampled hidden selector by itself never authorizes a separate decision.
+__device__ int outcome_row(const Work& w,int i,int k) { return k?w.base[i]+k-1:i; }
+__device__ __noinline__ void visible_responses(Work& w) {
+    for (int i=0;i<HASH;++i) w.scratch[i]=0;
     for (int i=0;i<w.n;++i) {
-        if (w.base[i]<0) continue;
         const Plan& a=w.rows[i];
-        if (a.split!=1 || a.span<2 || a.before[0] || !a.length) continue;
-        int& first=w.scratch[a.root];
-        if (first<0) { first=i; continue; }
-        const Plan& b=w.rows[first];
-        if (a.span!=b.span || a.potion!=b.potion || !same_move(a.actions[0],b.actions[0])) continue;
+        if (w.base[i]<0 || !a.split || a.span<2) continue;
+        bool visible=true;
+        for (int k=0;k<a.span && visible;++k) {
+            const Plan& p=w.rows[outcome_row(w,i,k)];
+            if (p.length<a.split || p.split!=a.split || p.span!=a.span || p.scenario_index!=k ||
+                p.root!=a.root || p.horizon!=a.horizon || !same_prefix(p,a,a.split) ||
+                (p.model_unknown&8)) { visible=false; break; }
+            for (int j=0;j<k;++j)
+                if (p.reveal==w.rows[outcome_row(w,i,j)].reveal) { visible=false; break; }
+        }
+        if (!visible) continue;
+        int slot=(int)(path_hash(a,a.split)&(HASH-1));
+        while (w.scratch[slot]) {
+            const Plan& b=w.rows[w.scratch[slot]-1];
+            if (a.split==b.split && a.span==b.span && a.root==b.root && same_prefix(a,b,a.split)) break;
+            slot=(slot+1)&(HASH-1);
+        }
+        if (!w.scratch[slot]) { w.scratch[slot]=i+1; continue; }
+        int first=w.scratch[slot]-1;
         for (int k=0;k<a.span;++k) {
-            const Plan& sampled=w.rows[k?w.base[i]+k-1:i];
-            Plan& kept=w.rows[k?w.base[first]+k-1:first];
-            if (!sampled.length || sampled.split!=1 || sampled.span!=a.span ||
-                sampled.scenario_index!=k || sampled.before[0]) continue;
-            if (!kept.length || compare_plan(sampled,kept,w.repeat)>0) kept=sampled;
+            const Plan& p=w.rows[outcome_row(w,i,k)];
+            Plan& kept=w.rows[outcome_row(w,first,k)];
+            if (p.reveal==kept.reveal && compare_plan(p,kept,w.repeat)>0) kept=p;
         }
     }
 }
 extern "C" __global__ void v8_reduce(Work* w,Output* o) {
     if (blockIdx.x || threadIdx.x || !w->n) return;
-    if (w->sato_draw) sato_responses(*w);
+    if (w->extra) visible_responses(*w);
     for (int i=0;i<w->n;++i) {
         if (w->base[i]<0) continue;
         const Plan& first=w->rows[i];
         int worst=i, span=first.split?first.span:1, uncertain=first.model_unknown;
+        int mass=w->combos==3 ? first.draw_mass : (w->combos==1);
+        int clean=unhurt(first)*mass;
+        long long hits=(long long)first.hits*mass, lost=(long long)first.lost*mass;
+        int complete=first.complete, clear=first.clear, progress=makes_progress(first);
         for (int k=1;k<span;++k) {
-            int j=w->base[i]+k-1;
+            int j=outcome_row(*w,i,k);
             const Plan& sibling=w->rows[j];
-            if (!sibling.length) { worst=-1; break; }
+            if (sibling.length<first.split || sibling.scenario_index!=k || sibling.split!=first.split ||
+                sibling.span!=span || sibling.horizon!=first.horizon ||
+                !same_prefix(first,sibling,first.split)) { worst=-1; break; }
             uncertain|=sibling.model_unknown;
-            if (compare_plan(sibling,w->rows[worst],w->repeat)<0) worst=j;
+            complete&=sibling.complete; clear&=sibling.clear; progress&=makes_progress(sibling);
+            int weight=w->combos==3 ? sibling.draw_mass : (w->combos==1);
+            mass=mass && weight ? mass+weight : 0;
+            clean+=unhurt(sibling)*weight;
+            hits+=(long long)sibling.hits*weight; lost+=(long long)sibling.lost*weight;
+            // Do not let the cycle guard hide damage on a different outcome.
+            if (compare_plan(sibling,w->rows[worst],false)<0) worst=j;
         }
         if (worst<0) { ++o->incomplete; continue; }
         Plan& p=w->rows[worst];
+        if (o->extra.draw_roots) attach_draw(*w,p);
         p.samples=span;
         p.model_unknown|=uncertain;
+        p.complete=complete; p.clear=clear;
+        if (w->repeat && !progress) p.progress=0;
         if (uncertain&(2|4|8|16|128|256)) p.complete=p.clear=0;
+        p.clean_mass=p.hit_mass=0;
+        // The two ComboKill skills use NextRandomUniform. Mixed-radix
+        // enumeration is exact only when all leaves have the same product.
+        if (span>1 && mass && !uncertain && !p.reply_partial && !p.response && !p.light_cost &&
+            hits<=2147483647 && lost<=2147483647) {
+            p.mass=mass; p.clean_mass=clean; p.hit_mass=(int)hits; p.lost_mass=(int)lost;
+        }
         int pos=admit(*w,*o,p);
         if (pos<0) continue;
         if (w->phase==EXTEND) {
@@ -3530,7 +4079,7 @@ extern "C" __global__ void v8_schedule(const Request* req,Work* w,Output* o,int 
             const Plan& f=o->plans[w->focus[k]];
             if (!f.boundary && f.alive && !f.complete && f.urgent) urgent=true;
         }
-        w->more= !req->fast && urgent && req->depth<DEPTH;
+        w->more= !req->fast && urgent && req->depth<MAIN_LIMIT;
         // Preserve paired reviews, but move more capacity into full continuations
         // when an exposed finalist may have spent its cover on the last turn.
         int guard=w->more ? req->budget*(w->combos ? 7 : 12)/100 : 0;
@@ -3538,7 +4087,7 @@ extern "C" __global__ void v8_schedule(const Request* req,Work* w,Output* o,int 
         w->base_cap=req->budget-o->attempts-guard-w->dice_budget;
     } else {
         if (!w->more) return;
-        w->goal=DEPTH;
+        w->goal=MAIN_LIMIT;
         w->base_cap=req->budget-o->attempts-w->dice_budget;
         for (int k=0;k<w->focus_n;++k) {
             const Plan& anchor=o->plans[w->focus[k]];
@@ -3598,10 +4147,27 @@ extern "C" __global__ void v8_focus(const Request* req,const Openings* pools,Wor
         int n=pools[anchor.potion].items[anchor.root%MAX_FIRST].seconds;
         if (n>0 && trial<=n) second=trial-1;
     }
+    bool greedy=trial==0 || trial%9==1 || (inherit && (trial<=w->n_prefix[k] || trial%3==1));
+    // Only the last deterministic review. Trial zero keeps the full anchor.
+    // Once second-move coverage is complete, greedy trials nine apart are
+    // identical without a pickup target. Keep the first and vary the rest.
+    if (trial && !deep && !w->more && !w->combos && !anchor.split && available>1 &&
+        !req->fast) {
+        bool repeated=greedy && !req->data.board.drop_count;
+        // Keep the greedy treatment aligned across finalists.
+        for (int j=0;repeated && j<w->focus_n;++j) {
+            const Plan& z=o->plans[w->focus[j]];
+            repeated=trial>pools[z.potion].items[z.root%MAX_FIRST].seconds+9;
+        }
+        if (forced==available || repeated) {
+            forced=1+(int)((seed^(seed>>16))%(unsigned)(available-1));
+            greedy=false;
+        }
+    }
     Lane f;
-    start_line(req->data,f,anchor.root,second,seed,w->phase,trial==0 || trial%9==1 || (inherit && (trial<=w->n_prefix[k] || trial%3==1)),w->goal);
+    start_line(req->data,f,anchor.root,second,seed,w->phase,greedy,w->goal);
     if (deep && id>=128) f.stage=PRIMARY;
-    advance_line(req->data,pools,f,w->goal,w->goal,&anchor,forced,true);
+    advance_line(req->data,pools,f,w->goal,w->goal,&anchor,forced,true,w);
     close_line(req->data,f,w->goal);
     atomicAdd(&o->transitions,f.trials);
     w->rows[id]=f.plan;
@@ -3616,8 +4182,380 @@ extern "C" __global__ void v8_choose(const Request* req,Work* w,Output* o) {
     if (w->dice_budget && (!o->best.alive || o->best.lost || o->best.revived)) o->dice_trials=w->dice_budget;
 }
 __device__ __noinline__ void rescue_sans_item(const Input& p,const Openings* pools,Output& o);
+// An enemy dies from the opening hit, or a guard moves, and the shot behind
+// him becomes live only on the following enemy decision. A distant hit at the
+// very last step is therefore not a way out of a stalemate.
+enum ExtraCause { X_LOSS=1, X_SHIELD=2, X_EDGE=4, X_REPEAT=8, X_ELITES=16, X_KOWA=32, X_DRIFT=64, X_REPLY=128, X_LIGHT=256 };
+enum { ELITE_MASK=QUICK|DOUBLE_ELITE|HEAVY_ELITE|REACTIVE|CORRUPTED_ELITE };
+__device__ bool kowa_cover(const Input& p,const Board& b) {
+    for (int i=1;i<b.count;++i) {
+        const Unit& k=b.units[i];
+        if (k.kind!=KOWA || !on_board(k)) continue;
+        bool smoke=holds(p,k,U_SMOKE) || (k.action==LOAD && named(p,k.next,U_SMOKE));
+        if (!smoke) continue;
+        int side=k.cell>b.units[0].cell ? 1 : -1;
+        int behind=k.cell+side;
+        if (inside(b,behind) && at(b,behind)<0) continue;
+        return !path_free(b,k.cell,b.units[0].cell);
+    }
+    return false;
+}
+// A last-layer kill can unblock a queued shot. Replay the actual plan out
+// to its cutoff and enumerate immediate replies there. Treat uncertain
+// draws, fresh spawns and combinations of doses as unverified, never forced.
+__device__ __noinline__ int cutoff_reply(const Input& p,const Plan& a,ExtraReport& x) {
+    if (!a.alive || a.complete || a.boundary || a.split || a.model_unknown || a.lost ||
+        a.shield_breaks || !a.length || a.potion==DICE) return 0;
+    Board b=p.board;
+    potion(p,b,a.potion);
+    for (int k=0;k<a.length;++k) {
+        for (unsigned doses=a.before[k];doses;doses>>=5) potion(p,b,doses&15);
+        if (b.invalid || b.chance_count || b.unknown) return 0;
+        Events ev={};
+        step(p,b,a.actions[k],ev); ++x.checked;
+        if (b.invalid || b.chance_count || b.unknown || finished(b) || ev.lost || ev.revived) return 0;
+    }
+    if (b.bag_count>1 || b.stock[DICE] || b.drop_count) return 0;
+    int best=best_committed_risk(p,b,x.checked);
+    if (best==UNKNOWN_RISK) return 0;
+    for (int item=1;item<DICE && best;++item) if (usable_potion(p,b,item)) {
+        Board after=b; potion(p,after,item);
+        if (after.invalid || after.unknown || after.chance_count) return 0;
+        int risk=best_committed_risk(p,after,x.checked);
+        if (risk==UNKNOWN_RISK) return 0;
+        best=lo(best,risk);
+    }
+    return best;
+}
+// Unseen lights change which boss hits will connect, not the already
+// telegraphed arrow or swirl. Evaluate the best legal response separately
+// for every light layout. No command before the reveal depends on its result.
+struct LightChoice {
+    const Input& p; const Board& b; int& trials; int& best; int prior;
+    __device__ __noinline__ void operator()(MoveCode m) {
+        if (!best) return;
+        Board after; copy_probe(after,b); Events e={};
+        step(p,after,m,e); ++trials;
+        if (!acceptable(after,m,e) || after.chance_count) return;
+        best=lo(best,plus_harm(prior,charge(after,e)));
+    }
+};
+__device__ __noinline__ int light_response(const Input& p,const Board& b,int& trials) {
+    int best=NO_REPLY;
+    for (int item=0;item<DICE && best;++item) {
+        if (item && !usable_potion(p,b,item)) continue;
+        Board after; copy_probe(after,b);
+        if (item) potion(p,after,item);
+        if (after.invalid) continue;
+        LightChoice here={p,after,trials,best,0};
+        legal(after,here,!p.free_flip);
+        if (!best || !p.free_flip || after.units[0].ice || after.units[0].stun) continue;
+        Events e={}; step(p,after,{FLIP,-1,-1,-1},e); ++trials;
+        if (after.invalid || after.chance_count) continue;
+        int prefix=charge(after,e);
+        if (finished(after)) best=lo(best,prefix);
+        else {
+            LightChoice turned={p,after,trials,best,prefix};
+            legal(after,turned,false);
+        }
+    }
+    return best;
+}
+__device__ __noinline__ int light_test(const Input& p,const Board& b,int& trials,int& layouts,bool stop_on_loss) {
+    if (!b.lights_guessed || !b.wave_landed || (b.unknown&~(64|128)) ||
+        b.chance_count || b.invalid || b.won) return -1;
+    int limit=0;
+    for (int i=1;i<b.count;++i) if (b.units[i].kind==NOBUNAGA && b.units[i].hp>0) {
+        const Unit& u=b.units[i];
+        limit=u.hp*1000>333*u.maximum ? 2 : 1;
+        if (!(u.flags&CORRUPTED) && u.hp*1000>666*u.maximum) limit=3;
+    }
+    if (!limit || b.lights<=0 || b.cells>12) return -1;
+    int worst=0, sides=1|(1<<(b.cells-1)),initial=layouts;
+    for (int mask=b.lights;mask;mask=(mask-1)&b.lights) {
+        if (__popc(mask)!=limit || (limit<3 && !(mask&~sides))) continue;
+        ++layouts;
+        Board next; copy_probe(next,b); next.lights=mask;
+        next.lights_guessed=next.wave_landed=0; next.unknown&=~128;
+        int best=light_response(p,next,trials);
+        if (best>=NO_REPLY) return -1;
+        worst=hi(worst,best);
+        if (stop_on_loss && worst) return worst;
+    }
+    return layouts>initial?worst:-1;
+}
+// At a hidden draw the first action is irrevocable. Later inputs may
+// depend on the card that actually appeared. For each allowed draw, find
+// the least costly response through loading and the next enemy action.
+// This is a bounded min/max/min check, with no assumptions on draw weights.
+struct DrawChoice {
+    const Input& p; const Board& b; int& trials; int& best; int prefix;
+    __device__ __noinline__ void operator()(MoveCode m) {
+        if (!best) return;
+        Board next; copy_probe(next,b); Events e={};
+        step(p,next,m,e); ++trials;
+        if (!acceptable(next,m,e) || next.chance_count || next.invalid) return;
+        int cost=plus_harm(prefix,charge(next,e));
+        if (cost>=best) return;
+        if (!next.won && next.units[0].hp>0 && exposed(next)) {
+            int more;
+            if (next.lights_guessed) {
+                int layouts=0;
+                more=light_test(p,next,trials,layouts,false);
+            } else {
+                if (next.wave_landed || (next.unknown & (2|8|16|32|128|256))) return;
+                more=light_response(p,next,trials);
+            }
+            if (more<0 || more>=NO_REPLY) return;
+            cost=plus_harm(cost,more);
+        }
+        best=lo(best,cost);
+    }
+};
+__device__ __noinline__ int after_draw(const Input& p,const Board& b,int& trials) {
+    int best=NO_REPLY;
+    for (int item=0;item<DICE && best;++item) {
+        if (item && !usable_potion(p,b,item)) continue;
+        Board next; copy_probe(next,b);
+        if (item) potion(p,next,item);
+        if (next.invalid) continue;
+        DrawChoice reply={p,next,trials,best,0};
+        legal(next,reply,!p.free_flip);
+        if (!best || !p.free_flip || next.units[0].ice || next.units[0].stun) continue;
+        Events e={}; step(p,next,{FLIP,-1,-1,-1},e); ++trials;
+        if (next.invalid || next.chance_count) continue;
+        int cost=charge(next,e);
+        if (next.won) best=lo(best,cost);
+        else {
+            DrawChoice turned={p,next,trials,best,cost};
+            legal(next,turned,false);
+        }
+    }
+    return best;
+}
+template<int N> struct ReiMoves {
+    const Input& p; const Board& b; int& trials; int& best; int& partial; int cost;
+    __device__ __noinline__ void operator()(MoveCode m) {
+        if (cost>=best) return;
+        if (trials>=REI_CAP) { partial=1; return; }
+        Board child; copy_probe(child,b); Events e={};
+        step(p,child,m,e); ++trials;
+        if (!acceptable(child,m,e)) return;
+        int next=plus_harm(cost,charge(child,e));
+        if (next>=best) return;
+        if (child.chance_count || child.wave_landed || child.unknown) { partial=1; return; }
+        if (N==1 || finished(child)) { best=next; return; }
+        ReiMoves<N-1> follow={p,child,trials,best,partial,next};
+        legal(child,follow,true);
+    }
+};
+template<> __device__ void ReiMoves<0>::operator()(MoveCode) {}
+__device__ __noinline__ int rei_pair(const Input& p,const Board& b,DrawAudit& out) {
+    int i=rei_index(b);
+    if (!i || b.units[i].action!=LOAD || !named(p,b.units[i].next,U_UNKNOWN) ||
+        b.unknown || b.chance_count || finished(b)) return NO_REPLY;
+    int worst=0;
+    for (int k=0;k<2;++k) {
+        Board next; copy_probe(next,b);
+        next.units[i].next=p.standard[k?U_DRAGON:U_CHARGE];
+        int best=NO_REPLY,partial=0;
+        ReiMoves<4> response={p,next,out.trials,best,partial,0};
+        legal(next,response,true);
+        if (best && (partial || next.potions)) return NO_REPLY;
+        worst=hi(worst,best);
+    }
+    return worst;
+}
+struct ReiBeforeDraw {
+    const Input& p; const Board& b; DrawAudit& out; int best, skipped;
+    __device__ __noinline__ void operator()(MoveCode m) {
+        if (!best) return;
+        if (out.trials>=REI_CAP) { skipped=1; return; }
+        Board next; copy_probe(next,b); Events e={};
+        step(p,next,m,e); ++out.trials;
+        if (!acceptable(next,m,e)) return;
+        int first=charge(next,e);
+        if (first>=best) return;
+        int risk=next.won?0:rei_pair(p,next,out);
+        if (risk==NO_REPLY) { skipped=1; return; }
+        best=lo(best,plus_harm(first,risk));
+    }
+};
+__device__ __noinline__ DrawAudit rei_check(const Input& p,const Board& b) {
+    DrawAudit out={};
+    if (finished(b) || b.unknown || b.chance_count || b.invalid) return out;
+    int i=rei_index(b);
+    if (!i) return out;
+    const Unit& u=b.units[i];
+    if (u.action==FACE_LEFT || u.action==FACE_RIGHT) {
+        ReiBeforeDraw prefix={p,b,out,NO_REPLY,0};
+        legal(b,prefix,true);
+        out.worst=prefix.best && (prefix.skipped || b.potions)?NO_REPLY:prefix.best;
+    } else if (u.action==LOAD) out.worst=rei_pair(p,b,out);
+    else return out;
+    if (out.worst==NO_REPLY) { out.partial=1; out.worst=0; }
+    else out.draws=2;
+    return out;
+}
+
+__device__ __noinline__ DrawAudit hidden_draw(const Input& p,const Board& b) {
+    if (b.lights<0) return rei_check(p,b);
+    DrawAudit out={};
+    if (!(b.unknown&256) || (b.unknown&~(64|256)) ||
+        b.chance_count || finished(b) || b.invalid || b.free_flip_used) return out;
+    int boss=0;
+    for (int i=1;i<b.count;++i) if (b.units[i].kind==NOBUNAGA && b.units[i].action==LOAD &&
+        (b.units[i].flags&CORRUPTED) && !b.units[i].count) boss=i;
+    if (!boss) return out;
+    const int types[8]={U_SHADOW_DASH,U_SWIRL,U_SPEAR,U_TETSUBO,U_TESSEN,U_CURSE,U_SUMMON,U_WAVE_LEFT};
+    bool partial=false;
+    for (int k=0;k<8;++k) {
+        int type=types[k];
+        if ((type==U_SUMMON && b.count-1>=3) || (type==U_WAVE_LEFT && corruption_active(b))) continue;
+        Board fresh; copy_probe(fresh,b);
+        fresh.unknown&=~256;
+        fresh.units[boss].next=type==U_WAVE_LEFT ? wave_tile(p,b,b.units[boss]) : p.standard[type];
+        int cost=after_draw(p,fresh,out.trials);
+        if (cost>=NO_REPLY) { partial=true; continue; }
+        ++out.draws;
+        out.worst=hi(out.worst,cost);
+    }
+    out.partial=partial;
+    return out;
+}
+__device__ __noinline__ int light_cutoff(const Input& p,const Plan& a,ExtraReport& x) {
+    if (!(a.model_unknown&128) || !a.alive || !a.boundary || a.split || a.potion==DICE) return -1;
+    Board b=p.board;
+    potion(p,b,a.potion);
+    for (int k=0;k<a.length;++k) {
+        for (unsigned doses=a.before[k];doses;doses>>=5) potion(p,b,doses&15);
+        if (b.invalid || b.chance_count || b.wave_landed) return -1;
+        Events e={}; step(p,b,a.actions[k],e); ++x.checked;
+    }
+    if (!exposed(b)) return 0;
+    return light_test(p,b,x.checked,x.layouts,false);
+}
+__device__ void flag_extra(const Request& req,Work& w,Output& o,Journal& h) {
+    Plan& a=o.best; ExtraReport& x=o.extra;
+    if (req.fast || !a.length || !w.firsts || a.potion==DICE) return;
+    const Input& p=req.data; const Board& b=p.board;
+    bool kowa=false; int ready=0, elites=0, incoming=0;
+    for (int i=1;i<b.count;++i) {
+        const Unit& u=b.units[i];
+        if (!on_board(u) || friendly_object(u)) continue;
+        if (u.kind==KOWA && (holds(p,u,U_SMOKE) ||
+           (u.action==LOAD && named(p,u.next,U_SMOKE)))) kowa=true;
+        if ((u.flags&ELITE_MASK) || u.kind==PROGENY) {
+            ++elites;
+            ready+=!!(u.action==FIRE || u.count || u.kind==PROGENY ||
+                       (u.action==LOAD && (u.flags&(QUICK|DOUBLE_ELITE))));
+        }
+        incoming+=u.action==FIRE;
+    }
+    x.elite=elites;
+    bool damaged=a.hits || protected_cost(a)>=HEALTH_UNIT;
+    bool exposed=a.urgent && !a.complete && !a.boundary;
+    bool late=!a.complete && !a.boundary && (!makes_progress(a) || a.first_progress+1>=a.turns);
+    x.exposed=exposed;
+    x.delayed=late;
+    if (!damaged && !protected_shields(a) && (a.clear || a.complete)) return;
+    if (damaged) x.flags|=X_LOSS;
+    if (protected_shields(a)) x.flags|=X_SHIELD;
+    if (exposed && (late || a.first_progress>req.depth/2 || w.repeat)) x.flags|=X_EDGE;
+    if (w.repeat && !a.boundary && !a.complete) x.flags|=X_REPEAT;
+    if (elites && (damaged || a.shield_breaks || (ready && (exposed || late)) ||
+                    (ready>=2 && incoming>0 && !a.boundary))) x.flags|=X_ELITES;
+    if (kowa && !a.complete) x.flags|=X_KOWA;
+    if (b.lights>=0 && (a.model_unknown&128)) {
+        int risk=light_cutoff(p,a,x);
+        if (risk<0) {
+            x.flags|=X_LIGHT;
+            a.reply_partial|=2;
+            ++x.light_partial;
+        } else if (risk>0) {
+            x.flags|=X_LIGHT;
+            a.light_cost=risk;
+            x.cutoff=(risk/HEALTH_UNIT)&1023;
+            x.reply_shield=risk&255;
+        }
+    }
+    if (req.seq>=0 && h.deadline>0 && !a.complete && !a.boundary &&
+        (!makes_progress(a) || a.first_progress>w.due)) x.flags|=X_DRIFT;
+    if (exposed && (late || kowa || ready)) {
+        x.cutoff=cutoff_reply(p,a,x);
+        if (x.cutoff) x.flags|=X_REPLY;
+    }
+    if (!x.flags) return;
+    if (req.seq>=0 && h.deadline==0 && ((w.repeat && !a.boundary) ||
+                   (late && exposed) || kowa_cover(p,b)))
+        h.deadline=req.turn+req.depth;
+    x.next_due=w.due;
+    // Each free turn may need a second action slot.
+    x.target=DEPTH;
+    w.confirmed.length=w.trial.length=0;
+}
+// Retain only continuations that would issue the same first command. Do
+// not carry their scores. Each suffix competes afresh on the next board.
+__device__ void remember_siblings(const Output& o,Journal& h) {
+    const Plan& a=o.best;
+    h.n_alternatives=0;
+    if (!h.previous.length || !a.length || a.potion==DICE || (!a.potion && a.split==1)) return;
+    for (int i=0;i<o.count && h.n_alternatives<3;++i) {
+        const Plan& v=o.plans[i];
+        if (!v.alive || v.potion!=a.potion || v.length<=(!a.potion) || v.split ||
+            v.model_unknown || v.before[0] || v.hits>a.hits || v.revived>a.revived) continue;
+        if (!a.potion && !same_move(v.actions[0],a.actions[0])) continue;
+        int k=!a.potion;
+        if (a.length>k && same_move(v.actions[k],a.actions[k]) && a.before[k]==v.before[k]) continue;
+        bool distinct=true;
+        for (int j=0;j<h.n_alternatives;++j) {
+            const Plan& other=h.alternatives[j];
+            if (same_move(v.actions[k],other.actions[k]) && v.before[k]==other.before[k]) distinct=false;
+        }
+        if (distinct) h.alternatives[h.n_alternatives++]=v;
+    }
+}
+extern "C" __global__ void extra_probe(const Request* q,Work* w,Output* o,Journal* h) {
+    if (!threadIdx.x && !blockIdx.x) {
+        flag_extra(*q,*w,*o,*h);
+        if (q->seq>=0) remember_siblings(*o,*h);
+    }
+}
+// A rolling horizon must not buy another 24 turns by solving again. When
+// the remaining allowance runs short, look for timely progress in the full
+// candidate pool. End deliberate stalling at the limit. If nothing can hit
+// now, use the earliest feasible setup. Never force a fatal or unverified
+// move just to meet the clock. Real observation boundaries still replan.
+__device__ void respect_window(Output& o) {
+    HybridReport& h=o.hybrid;
+    const Plan& old=o.best;
+    if (h.idle<DEPTH-MAIN_LIMIT || !old.alive || !old.length || old.potion==DICE ||
+        old.boundary || old.reply_partial || old.split) return;
+    int due=hi(1,h.remaining+1);
+    if (makes_progress(old) && old.first_progress<=due) return;
+    bool hard=h.idle>=DEPTH;
+    int index=-1,soon=makes_progress(old)?old.first_progress:DEPTH+2;
+    for (int i=0;i<o.count;++i) {
+        const Plan& a=o.plans[i];
+        if (!a.length || !a.alive || a.revived>old.revived || !makes_progress(a) ||
+            a.reply_partial || a.split || a.response || a.light_cost || a.first_progress<=0 ||
+            a.first_progress>a.turns || (a.model_unknown&~(old.model_unknown|64)) ||
+            (!a.complete && !a.boundary && a.horizon<old.horizon)) continue;
+        if (solved_unhurt(old) && !solved_unhurt(a)) continue;
+        if (!hard && (a.first_progress>due || plan_cost(a)>protected_cost(old))) continue;
+        if (hard && (a.first_progress>soon || (index<0 && a.first_progress>=soon))) continue;
+        if (index<0 || (hard && a.first_progress<soon) || compare_plan(a,o.plans[index],true)>0) {
+            index=i; soon=a.first_progress;
+        }
+    }
+    if (index>=0) {
+        o.runner=o.best; o.best=o.plans[index];
+        h.stalled_guard=hard?3:2;
+    } else if (hard) h.stalled_guard=4;
+}
 extern "C" __global__ void v8_end(const Request* req,const Openings* pools,Output* o,Journal* history) {
     if (blockIdx.x || threadIdx.x) return;
+    respect_window(*o);
     prefer_plain_turn(req->data,pools,o->best);
     if (o->best.uses && o->best.potion!=DICE) rescue_sans_item(req->data,pools,*o);
     o->attempts+=o->dice_checked;
@@ -3636,8 +4574,48 @@ extern "C" __global__ void v8_end(const Request* req,const Openings* pools,Outpu
 // A thread expanding an edge can never publish an untested command prefix.
 enum RiskCause {
     R_LOSS=1, R_SHIELD=2, R_LETHAL=4, R_CUTOFF=8, R_NOW=16,
-    R_USE=32, R_LOW=64, R_KNOWN=128
+    R_USE=32, R_LOW=64, R_KNOWN=128, R_IWAO=256
 };
+// The main 5000-route evaluator keeps the Spear forecast. While a corrupted
+// wave is crossing, check a second continuation after the first hidden draw.
+// An announced next tile (including Dash) is never substituted.
+__device__ bool iwao_crossing(const Input& p,const Plan& a) {
+    const Board& b=p.board;
+    if (b.count!=2 || b.units[1].kind!=IWAO || !(b.units[1].flags&CORRUPTED)) return false;
+    const Unit& u=b.units[1];
+    if (a.model_unknown!=256 || !a.alive || a.complete || a.boundary || a.uses ||
+        a.revived || a.lost || a.hits || a.shield_breaks || p.free_flip || b.special!=SWAP) return false;
+    if (u.action==LOAD || a.split || a.potion || b.unknown || b.chance_count) return false;
+    return (u.action==FIRE && (holds(p,u,U_WAVE_LEFT) || holds(p,u,U_WAVE_RIGHT))) ||
+           (!u.count && b.hazard_count && b.hazards[0].heals_boss && (u.action==LEFT || u.action==RIGHT ||
+                                         u.action==FACE_LEFT || u.action==FACE_RIGHT));
+}
+// Witness only: failure to find a clean movement response is not proof of a hit.
+// The visible prefix is shared. Only the suffix, after the draw, is replanned.
+__device__ __noinline__ bool iwao_response(const Input& p,const Board& at_draw,int& tried) {
+    const Unit& u=at_draw.units[1];
+    if (at_draw.count!=2 || u.kind!=IWAO || u.count || u.action!=LOAD ||
+        !named(p,u.next,U_SPEAR) || at_draw.unknown!=256) return false;
+    // Skip every suffix of a prefix rejected at depth t.
+    for (int code=0,next=0;code<256;code=next) {
+        Board b=at_draw; b.units[1].next=p.standard[U_DASH];
+        for (int t=0;t<4;++t) {
+            next=code+(1<<(6-2*t));
+            int cmd=(code>>(6-2*t))&3;
+            const Unit& h=b.units[0];
+            if ((cmd && (h.ice || h.stun)) || (cmd==LEFT && !can_step(b,-1)) ||
+                (cmd==RIGHT && !can_step(b,1))) break;
+            bool volley=b.units[1].action==FIRE && holds(p,b.units[1],U_DASH) &&
+                        holds(p,b.units[1],U_SPEAR);
+            Events e={}; step(p,b,{cmd,-1,-1,-1},e); ++tried;
+            if (e.lost || e.hits || e.shield_breaks || e.revived || b.invalid || b.chance_count ||
+                (b.unknown&~256) || b.units[0].hp<=0) break;
+            if (b.won || (volley && b.count==2 && !b.units[1].count)) return true;
+            if (finished(b) || b.count!=2) break;
+        }
+    }
+    return false;
+}
 __device__ int rescue_reason(const Input& p,const Plan& base,RiskReport& rr) {
     int mask=0;
     if (base.hits || base.lost || base.first_hits || base.first_lost) mask|=R_LOSS;
@@ -3666,10 +4644,17 @@ __device__ int rescue_reason(const Input& p,const Plan& base,RiskReport& rr) {
 __device__ bool rescue_better(const Plan& a,const Plan& b,int repeat) {
     if (!a.length) return false;
     if (!b.length) return true;
+    if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a);
+    int robust=compare_replies(a,b);
+    if (robust) return robust>0;
     if (a.alive!=b.alive) return a.alive>b.alive;
     if (!a.alive && a.turns!=b.turns) return a.turns>b.turns;
-    if (a.hits>b.hits || (a.hits==b.hits && a.lost>b.lost)) return false;
-    if (a.hits==b.hits && a.lost==b.lost && a.shield_breaks>b.shield_breaks) return false;
+    if (a.revived!=b.revived) return a.revived<b.revived;
+    int chance=compare_chance(a,b);
+    if (chance) return chance>0;
+    if (a.hits!=b.hits) return a.hits<b.hits;
+    if (a.lost!=b.lost) return a.lost<b.lost;
+    if (a.shield_breaks!=b.shield_breaks) return a.shield_breaks<b.shield_breaks;
     return compare_plan(a,b,repeat)>0;
 }
 __device__ bool rescue_comparable(const Plan& v,const Plan& base) {
@@ -3679,7 +4664,7 @@ __device__ bool rescue_comparable(const Plan& v,const Plan& base) {
         if (v.turns<base.horizon || (!makes_progress(v) && makes_progress(base))) return false;
         if (base.complete && (v.urgent || !makes_progress(v))) return false;
     }
-    if (base.complete && !v.complete && v.boundary && !v.clear) return false;
+    if (base.complete && !v.complete && v.boundary && !v.clear && v.model_unknown!=512) return false;
     return true;
 }
 __device__ void rescue_adopt(Output& out,const Plan& candidate) {
@@ -3692,21 +4677,36 @@ __device__ void rescue_adopt(Output& out,const Plan& candidate) {
 // reuse an unavailable item, a pickup that vanished, or a lucky random draw.
 __device__ __noinline__ int replay_with_omission(const Input& p,const Openings* pools,Output& o,int omit) {
     const Plan& old=o.best;
+    if (o.extra.draw_roots || (o.extra.flags&X_LIGHT)) return -2;
     int opening=omit>=0 ? old.potion : 0;
+    unsigned promoted=0;
+    if (omit==-1 && old.before[0]) {
+        opening=old.before[0]&15;
+        if (!can_change_board(p,opening)) return -1;
+        promoted=1;
+    }
     int root=-1;
     for (int i=0;i<pools[opening].count;++i)
         if (same_move(pools[opening].items[i].first,old.actions[0])) { root=opening*MAX_FIRST+i; break; }
-    if (root<0) return -1;
+    if (root<0) {
+        if (!opening || omit==-2 || !(old.before[0]>>(5*promoted))) return -1;
+        // A consecutive CoolUp can unlock the requested action. Its
+        // legality is checked below after applying the remaining doses.
+        root=opening*MAX_FIRST;
+    }
     Board b=p.board; Plan r={};
     r.root=root; r.potion=opening; r.alive=1; r.first_progress=old.horizon+1;
     potion(p,b,opening);
     r.potion_healing=b.units[0].hp-p.board.units[0].hp;
     for (int k=0;k<old.length;++k) {
-        int item=old.before[k]&15;
-        if (omit!=-2 && omit!=k && item && !take_item(p,b,r,item)) return -1;
+        unsigned doses=old.before[k];
+        for (int j=0;omit!=-2 && doses;++j,doses>>=5) {
+            if ((!k && !j && promoted) || omit==k+j*ACTIONS) continue;
+            if (!take_item(p,b,r,doses&15)) return -1;
+        }
         MoveCode m=old.actions[k];
         FindMove v={m,false};
-        legal(b,v,!k || !p.free_flip || old.actions[k-1].kind!=FLIP);
+        legal(b,v,k ? !p.free_flip || old.actions[k-1].kind!=FLIP || kick_in_reach(p,b) : can_open_flip(p,b));
         if (!v.found) return -1;
         Events e={}; step(p,b,m,e); ++o.risk.replayed;
         if (!acceptable(b,m,e)) return -1;
@@ -3727,9 +4727,58 @@ __device__ __noinline__ void rescue_sans_item(const Input& p,const Openings* poo
     if (!o.best.split && o.best.uses>1) {
         if (o.best.potion) replay_with_omission(p,pools,o,-1);
         for (int i=0;i<o.best.length && o.best.uses>1;++i)
-            if (o.best.before[i]) replay_with_omission(p,pools,o,i);
+            for (int j=5;j>=0 && o.best.uses>1;--j)
+                if (o.best.before[i]>>(5*j)) replay_with_omission(p,pools,o,i+j*ACTIONS);
     }
     o.risk.paired=replay_with_omission(p,pools,o,-2);
+}
+__device__ void reset_frontier(RiskWork& s) {
+    s.eligible=s.rejected=s.cut=s.undecided=s.chance=s.policy=s.high_time=0;
+    s.low_time=DEPTH+1; s.materialized=s.gaps=0;
+}
+// Count the legal moves AFTER both doses. In particular CoolUp can make
+// a tile legal that did not have an entry in the original arm.
+struct PairMove {
+    int at, n;
+    MoveCode& move;
+    __device__ void operator()(MoveCode m) { if (n++==at) move=m; }
+};
+__device__ __noinline__ int pair_moves(const Input& p,int arm,int extra,int at,MoveCode& move) {
+    if (arm<=0 || arm>=DICE || !(extra&15) || (extra&15)>=DICE || !p.board.stock[arm] ||
+        (!p.board.drop_count && (!p.board.stock[extra&15] ||
+         (extra>=32 && !p.board.stock[(extra>>5)&15]))) ||
+        !can_change_board(p,arm)) return 0;
+    Board b=p.board;
+    potion(p,b,arm);
+    Plan plan={}; plan.potion=arm;
+    if (!take_sequence(p,b,plan,extra)) return 0;
+    PairMove v={at,0,move};
+    legal(b,v,can_open_flip(p,b));
+    return v.n;
+}
+// All ordered pairs and triples. Big Pockets adds up to three slots.
+// For larger holdings, cover each subset and each of its possible first
+// commitments. The rest is a canonical schedule, rechecked after each use.
+// D6 has an observation boundary and cannot participate in a fixed schedule.
+__device__ unsigned inventory_prefix(const Board& b,int k) {
+    if (k<TRIPLES) {
+        int arm=(k/DICE)%DICE,second=k%DICE,third=k/(DICE*DICE);
+        if (!arm || !second || (b.bag_count<2+!!third && !b.drop_count)) return 0;
+        return arm+(second<<5)+(third<<10);
+    }
+    if (b.bag_count<4) return 0;
+    int first=(k-TRIPLES)/BIG_SETS,mask=k%BIG_SETS;
+    if (!(mask&(1<<first)) || __popc(mask)<4) return 0;
+    int n=0,slots[6];
+    for (int type=1;type<DICE && n<6;++type)
+        for (int c=0;c<b.stock[type] && n<6;++c) slots[n++]=type;
+    if (mask>=(1<<n)) return 0;
+    unsigned result=slots[first]; int shift=5;
+    for (int j=0;j<n;++j) if (mask&(1<<j)) {
+        if (j && slots[j]==slots[j-1] && (!(mask&(1<<(j-1))) || j==first)) return 0;
+        if (j!=first) { result|=(unsigned)slots[j]<<shift; shift+=5; }
+    }
+    return result;
 }
 extern "C" __global__ void risk_begin(const Request* q,const Openings* pools,Work* w,Output* o) {
     int i=threadIdx.x;
@@ -3744,17 +4793,34 @@ extern "C" __global__ void risk_begin(const Request* q,const Openings* pools,Wor
         r.initial_uses=a.uses;
         if (!q->fast && a.length && w->firsts>0) {
             r.cause=rescue_reason(q->data,a,r);
-            if (r.cause) {
+            if (!r.cause && !w->repeat && iwao_crossing(q->data,a)) r.cause=R_IWAO;
+            {
                 s.base=a;
-                bool severe=r.cause&(R_LOSS|R_SHIELD|R_LETHAL|R_CUTOFF|R_LOW|R_KNOWN);
-                r.width=s.width=severe?RESCUE_WIDTH:512;
-                s.target=severe?DEPTH:hi(q->depth,o->compared_depth);
+                bool severe=r.cause&(R_LOSS|R_SHIELD|R_LETHAL|R_CUTOFF|R_LOW|R_KNOWN|R_IWAO);
+                r.width=s.width=severe?BASE_WIDTH:(o->hybrid.tier>=2?1024:512);
+                s.target=severe?MAIN_LIMIT:r.cause?hi(q->depth,o->compared_depth):8;
                 s.n=s.total=r.roots=w->firsts;
             }
         }
+        reset_frontier(s);
     }
     __syncthreads();
+    for (int k=i;k<OPEN_SETS;k+=blockDim.x) {
+        MoveCode move;
+        unsigned doses=inventory_prefix(q->data.board,k);
+        s.opening_masks[k]=doses;
+        s.opening_ends[k]=s.n && doses && !o->extra.draw_roots && q->data.board.lights<0 ?
+            pair_moves(q->data,doses&15,doses>>5,-1,move) : 0;
+    }
+    __syncthreads();
+    if (!i) {
+        s.paired=0;
+        for (int k=0;k<OPEN_SETS;++k) s.opening_ends[k]=s.paired+=s.opening_ends[k];
+        s.roots=s.total+=s.paired;
+        s.n=lo(RESCUE_EDGES,s.total);
+    }
     for (int j=i;j<s.width;j+=blockDim.x) s.picks[j]=0;
+    for (int j=i;j<2*s.width;j+=blockDim.x) s.heads[j]=0;
 }
 // Enumerate every eligible held or collected type at each later action.
 // Count and selection use the same order and the same availability test.
@@ -3765,8 +4831,29 @@ struct RiskMoves {
         if (count++==wanted) { move=m; selected=extra; }
     }
 };
+// Away from the root retain a canonical order per subset. Full permutations
+// are reconsidered on the next observed request. Do not count a projected
+// drop twice, and never roll D6 without seeing its result.
+__device__ __noinline__ void joint_responses(const Input& p,const Board& b,const Plan& plan,RiskMoves& v,bool flip) {
+    int n=0,slot[6];
+    for (int i=1;i<DICE && n<6;++i)
+        for (int j=0;j<b.stock[i] && n<6;++j) slot[n++]=i;
+    for (int mask=3;mask<(1<<n);++mask) {
+        if (__popc(mask)<2) continue;
+        int doses=0,shift=0;
+        for (int i=0;i<n;++i) if (mask&(1<<i)) {
+            if (i && slot[i]==slot[i-1] && !(mask&(1<<(i-1)))) { doses=0; break; }
+            doses|=slot[i]<<shift; shift+=5;
+        }
+        if (!doses) continue;
+        Board after=b; Plan route=plan;
+        if (!take_sequence(p,after,route,doses)) continue;
+        v.extra=doses; legal(after,v,flip);
+        if (v.wanted>=0 && v.count>v.wanted) return;
+    }
+}
 __device__ void rescue_options(const Input& p,const Board& b,const Plan& plan,RiskMoves& v) {
-    bool flip=!p.free_flip || !plan.length || plan.actions[plan.length-1].kind!=FLIP;
+    bool flip=!p.free_flip || !plan.length || plan.actions[plan.length-1].kind!=FLIP || kick_in_reach(p,b);
     legal(b,v,flip);
     if (!b.bag_count || (v.wanted>=0 && v.count>v.wanted)) return;
     int mask=b.potions & ((1<<DICE)-1);
@@ -3775,6 +4862,8 @@ __device__ void rescue_options(const Input& p,const Board& b,const Plan& plan,Ri
         legal(after,v,flip);
         if (v.wanted>=0 && v.count>v.wanted) return;
     }
+    if (b.bag_count>1 && (exposed(b) || b.units[0].hp<=2) && plan.length)
+        joint_responses(p,b,plan,v,flip);
 }
 __device__ void rescue_load(const Input& p,const Work& w,int level,const RiskEdge& job,Board& b,Plan& r) {
     if (!level) {
@@ -3782,10 +4871,11 @@ __device__ void rescue_load(const Input& p,const Work& w,int level,const RiskEdg
         r.root=job.parent; r.potion=r.root/MAX_FIRST; r.first_progress=w.rescue.target+1; r.alive=1;
         potion(p,b,r.potion);
         r.potion_healing=b.units[0].hp-p.board.units[0].hp;
+        if (job.extra && !take_sequence(p,b,r,job.extra)) b.invalid=1;
     } else {
         const Lane& source=w.lanes[(level-1)&1][job.parent];
         b=source.board; r=source.plan;
-        if (job.extra && !take_item(p,b,r,job.extra)) b.invalid=1;
+        if (job.extra && !take_sequence(p,b,r,job.extra)) b.invalid=1;
     }
 }
 __device__ unsigned risk_mix(unsigned h,unsigned v) {
@@ -3817,15 +4907,45 @@ __device__ unsigned risk_bucket(const Board& b,const Plan& r) {
     h^=h>>16; h*=0x7feb352du; h^=h>>15;
     return h;
 }
-__device__ unsigned long long risk_priority(const Board& b,const Plan& p,int id) {
+// This only ranks partial states inside one frontier bucket. Full choices are
+// compared after playing through both enemy responses and status effects.
+__device__ int exposure_cost(const Input& input,const Board& b) {
+    int cost=0;
+    for (int i=1;i<b.count;++i) {
+        const Unit& u=b.units[i];
+        if (!on_board(u) || u.ice>1 || u.stun || friendly_object(u)) continue;
+        if (u.kind==PROGENY) {
+            cost+=u.action==FIRE ? 92 : u.count ? 51 : 24;
+            continue;
+        }
+        if (!(u.flags&ELITE_MASK) && u.kind!=KOWA) continue;
+        bool armed=u.count && threatening(input,b,i,0);
+        if (armed && u.action==FIRE) cost+=55;
+        if (armed && (u.flags&DOUBLE_ELITE)) cost+=34;
+        if (armed && (u.flags&QUICK)) cost+=21;
+        if ((u.flags&HEAVY_ELITE) && mag(u.cell-b.units[0].cell)==1) cost+=14;
+        if ((u.flags&REACTIVE) && u.shield) cost+=9;
+    }
+    return cost;
+}
+__device__ unsigned long long risk_priority(const Input& input,const Board& b,const Plan& p,int id,int scout) {
     // Lexicographic, monotone prefix costs before the heuristic. The low bits
     // give a deterministic winner across GPU scheduling orders.
     int merit=position(b)+p.score+24*b.units[0].hp-45*(!!(p.model_unknown&~65));
+    if (scout) {
+        int emphasis=1+(scout%3);
+        merit-=exposure_cost(input,b)*emphasis;
+        // Keep a route to a firing square or a swap behind cover. Do not
+        // count a miss, a queued attack or a newly ready tile as a real hit.
+        merit+=((b.swap_charge>=b.swap_cooldown)*13+8*(can_step(b,-1)+can_step(b,1)))*emphasis;
+        if (makes_progress(p)) merit+=100+lo(130,p.progress/8);
+        if (kowa_cover(input,b)) merit-=174;
+    }
     unsigned long long v=1;
+    v=(v<<3)+(7-lo(7,p.revived));
     v=(v<<6)+(63-lo(63,p.hits));
     v=(v<<8)+(255-lo(255,p.lost));
     v=(v<<4)+(15-lo(15,p.shield_breaks));
-    v=(v<<3)+(7-lo(7,p.revived));
     v=(v<<6)+(63-lo(63,p.uses-p.trade));
     v=(v<<18)+lo(262143,hi(0,131072+merit));
     return (v<<16)+(65535-id);
@@ -3838,54 +4958,240 @@ __device__ int rescue_parent(const RiskWork& s,int idx) {
     }
     return left;
 }
+__device__ bool scout_better(const Plan& a,const Plan& b,int due) {
+    if (!a.length) return false;
+    if (!b.length) return true;
+    if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a);
+    int robust=compare_replies(a,b);
+    if (robust) return robust>0;
+    if (a.alive!=b.alive) return a.alive>b.alive;
+    if (!a.alive && a.turns!=b.turns) return a.turns>b.turns;
+    if (a.revived!=b.revived) return a.revived<b.revived;
+    int chance=compare_chance(a,b);
+    if (chance) return chance>0;
+    if (a.hits!=b.hits) return a.hits<b.hits;
+    if (a.lost!=b.lost) return a.lost<b.lost;
+    if (a.shield_breaks!=b.shield_breaks) return a.shield_breaks<b.shield_breaks;
+    if (a.uses-a.trade!=b.uses-b.trade) return a.uses-a.trade<b.uses-b.trade;
+    if (a.complete!=b.complete) return a.complete>b.complete;
+    if (a.complete && a.turns!=b.turns) return a.turns<b.turns;
+    if (a.first_lost!=b.first_lost) return a.first_lost<b.first_lost;
+    if (a.first_shield_breaks!=b.first_shield_breaks) return a.first_shield_breaks<b.first_shield_breaks;
+    if ((a.first_progress<=due)!=(b.first_progress<=due)) return a.first_progress<=due;
+    if (a.urgent!=b.urgent) return a.urgent<b.urgent;
+    if (a.first_progress!=b.first_progress) return a.first_progress<b.first_progress;
+    return compare_plan(a,b,false)>0;
+}
+__device__ bool scout_valid(const Input& p,const Board& b,const Plan& a,const Plan& base,int flags) {
+    if (!a.alive || !a.length || a.split || (a.model_unknown&(2|4|8|16|256))) return false;
+    if (a.model_unknown&128) {
+        if (!a.boundary || !b.lights_guessed || !makes_progress(a)) return false;
+    }
+    if ((a.model_unknown&1) && !a.boundary) return false;
+    if (a.clear || a.complete) return true;
+    if (!makes_progress(a) && !a.boundary) return false;
+    if (!a.boundary && (a.turns<base.horizon || a.first_progress+3>a.turns)) return false;
+    if ((flags & X_KOWA) && kowa_cover(p,b)) return false;
+    return true;
+}
+__device__ bool should_replace(const Work& w,const ExtraReport& x,const Plan& a,const Plan& b);
 extern "C" __global__ void risk_expand(const Request* q,const Openings* pools,Work* w,Output* o,int level) {
     RiskWork& s=w->rescue;
     int lane=blockIdx.x*blockDim.x+threadIdx.x;
-    if (lane>=s.n || lane>=RESCUE_WIDTH) return;
+    int lanes=w->scout?RESCUE_WIDTH:BASE_WIDTH;
+    if (lane>=s.n || lane>=lanes) return;
     const Input& p=q->data;
     Plan& winner=w->rows[lane]; winner.length=0;
-    int completed=0,unknown=0;
-    for (int id=lane;id<s.n;id+=RESCUE_WIDTH) {
+    int completed=0,unknown=0,eligible=0,cuts=0,skips=0,random=0,policy=0;
+    int low=DEPTH+1,high=0,short_n=0,mid_n=0,long_n=0;
+    for (int id=lane;id<s.n;id+=lanes) {
         RiskEdge job={};
+        s.slot_ref[id]=-1;
         if (!level) {
-            job.parent=w->jobs[id];
-            job.move=pools[job.parent/MAX_FIRST].items[job.parent%MAX_FIRST].first;
+            if (id<w->firsts) {
+                job.parent=w->jobs[id];
+                job.move=pools[job.parent/MAX_FIRST].items[job.parent%MAX_FIRST].first;
+            } else {
+                int off=id-w->firsts,k=DICE,end=OPEN_SETS;
+                while (k<end) {
+                    int mid=(k+end)>>1;
+                    if (s.opening_ends[mid]<=off) k=mid+1; else end=mid;
+                }
+                if (k==OPEN_SETS) { ++skips; continue; }
+                int arm=s.opening_masks[k]&15;
+                job.parent=arm*MAX_FIRST;
+                job.extra=s.opening_masks[k]>>5;
+                int pick=off-s.opening_ends[k-1];
+                if (pair_moves(p,arm,job.extra,pick,job.move)<=pick) { ++skips; continue; }
+            }
         } else {
             // Stratified thinning over all surviving parents if a layer is too large.
             int idx=(int)(((long long)id*s.total+(s.total-s.n)/2)/s.n);
+            if (w->scout>1 && s.total>s.n)
+                idx=(idx+(int)(policy_seed(w->scout,level)%(unsigned)s.total))%s.total;
             int j=rescue_parent(s,idx);
-            if (j>=s.width) continue;
+            if (j>=s.width) { ++skips; continue; }
             job.parent=j;
             const Lane& parent=w->lanes[(level-1)&1][j];
             RiskMoves v={idx-(j?s.ends[j-1]:0),0,0,-1,{}};
             rescue_options(p,parent.board,parent.plan,v);
-            if (v.selected<0) continue;
+            if (v.selected<0) { ++skips; continue; }
             job.move=v.move; job.extra=v.selected;
         }
         Board b; Plan r;
         rescue_load(p,*w,level,job,b,r);
+        if (b.invalid) { ++skips; continue; }
         Events ev={}; step(p,b,job.move,ev);
-        if (!acceptable(b,job.move,ev)) continue;
-        if (b.chance_count && b.chance_span>1) { ++unknown; continue; }
+        int paid=r.turns+!(job.move.kind==FLIP && b.free_flip_used);
+        if (!w->scout) {
+            if (paid<=4) ++short_n; else if (paid<=8) ++mid_n; else ++long_n;
+        }
+        if (!acceptable(b,job.move,ev)) { ++skips; continue; }
+        high=hi(high,paid); low=lo(low,paid);
+        if (b.chance_count && b.chance_span>1) { ++random; continue; }
+        if (!w->scout && (o->risk.cause&R_IWAO)) {
+            if (r.uses || b.consumptions || ev.lost || ev.hits || ev.shield_breaks || ev.revived) { ++policy; continue; }
+            if (!(r.model_unknown&256) && (b.unknown&256)) {
+                int tried=0;
+                bool escape=iwao_response(p,b,tried);
+                atomicAdd(&o->risk.replayed,tried);
+                if (!escape) { ++unknown; continue; }
+            }
+        }
         record_move(r,b,job.move,ev,s.target,true);
-        if (finished(b) || r.turns>=s.target) {
-            close_plan(r,b,s.target);
-            if (!rescue_comparable(r,s.base)) continue;
-            ++completed;
+        if (r.model_unknown&(2|4|8|16|128|256)) atomicAdd(&s.gaps,1);
+        // The published prefix ends at the main pass action limit. A
+        // surviving incumbent may only lose to a proven safe tail.
+        if (!w->scout && r.length==2*MAIN_LIMIT && !r.turns && !r.uses &&
+            (!o->best.alive || o->best.revived || o->best.hits || o->best.lost) &&
+            !finished(b) && unhurt(r) && !r.shield_breaks && !r.model_unknown &&
+            !r.split && makes_progress(r) && kick_in_reach(p,b) && kicks_finish(p,b)) {
+            close_plan(r,b,0);
+            r.model_unknown=512; r.boundary=1;
+            ++policy;
             if (!winner.length || rescue_better(r,winner,w->repeat)) winner=r;
             continue;
         }
-        if (r.length>=ACTIONS) continue;
+        if (finished(b) || r.turns>=s.target) {
+            close_plan(r,b,s.target);
+            if (o->extra.draw_roots) attach_draw(*w,r);
+            if (w->scout ? !scout_valid(p,b,r,s.base,o->extra.flags) : !rescue_comparable(r,s.base)) continue;
+            if (w->scout && b.lights_guessed && exposed(b)) {
+                int checked=0, layouts=0;
+                // A one-HP reply may be the only improvement over a two-HP
+                // reply. Reject early on the first loss only with a zero bound.
+                int cost=light_test(p,b,checked,layouts,!protected_cost(s.base));
+                atomicAdd(&o->extra.checked,checked);
+                atomicAdd(&o->extra.light_audited,layouts);
+                if (cost<0) { atomicAdd(&o->extra.light_partial,1); continue; }
+                r.light_cost=cost;
+                if (cost && protected_cost(r)>protected_cost(s.base) && !(o->extra.flags&X_REPLY)) {
+                    atomicAdd(&o->extra.pruned_lights,1); continue;
+                }
+            }
+            ++completed;
+            if (w->scout && !should_replace(*w,o->extra,r,s.base)) continue;
+            if (!winner.length || (w->scout ? scout_better(r,winner,w->due) : rescue_better(r,winner,w->repeat))) winner=r;
+            continue;
+        }
+        if (r.length>=ACTIONS) { ++policy; continue; }
         // HP lost to date cannot be healed out of the objective.
-        if (s.base.alive && (r.hits>s.base.hits || (r.hits==s.base.hits && r.lost>s.base.lost))) continue;
-        if (s.base.alive && r.hits==s.base.hits && r.lost==s.base.lost && r.shield_breaks>s.base.shield_breaks) continue;
+        if (!w->scout) {
+            // A cost bound is a proof only against a finished clean line.
+            // A tentative cut-off cannot preclude spending a shield to live.
+            if (s.base.alive && s.base.complete && !s.base.reply_partial &&
+                !s.base.model_unknown && !s.base.split && plan_cost(r)>protected_cost(s.base)) { ++cuts; continue; }
+            if (s.base.alive && !s.base.complete && !s.base.urgent && !s.base.split &&
+                !s.base.reply_partial && !s.base.model_unknown && r.turns>4 && !unhurt(r) &&
+                plan_cost(r)>protected_cost(s.base)) { ++policy; continue; }
+        } else {
+            if (s.base.alive && harm(false,r.revived,0,0)>protected_cost(s.base) && !(o->extra.flags&X_REPLY)) { ++policy; continue; }
+            if (w->confirmed.length && !w->confirmed.split && (!unhurt(r) || solved_unhurt(w->confirmed)) &&
+                plan_cost(r)>protected_cost(w->confirmed)) { ++policy; continue; }
+            // Work through the response even if the old line was still
+            // "safe" because its only attack landed right at the cutoff.
+            if (w->scout%2==1 && !makes_progress(r) && r.turns>=hi(4,w->due)) { ++policy; continue; }
+            if (w->scout%2==0 && !makes_progress(r) && r.turns>=s.target-1) { ++policy; continue; }
+        }
         if ((r.model_unknown & (2|4|8|16|128|256)) & ~s.base.model_unknown) { ++unknown; continue; }
-        int slot=(!level && s.n<=s.width)?id:(int)(risk_bucket(b,r)&(s.width-1));
+        unsigned bucket=risk_bucket(b,r);
+        if (w->scout>1) {
+            bucket^=policy_seed(level,w->scout);
+            bucket=(bucket^(bucket>>16))*0x7feb352du;
+            bucket^=bucket>>15;
+        }
+        ++eligible;
+        // Preserve every prefix while it fits. On overflow, keep lanes for
+        // waiting, retreats, special moves and item use alongside exploitation.
+        int slot=id;
+        if (s.n>s.width) {
+            int family=r.potion?7:(r.special_steps&1)?6:lo(5,r.actions[0].kind);
+            if (w->scout>0 && (w->scout%3)==2) family=lo(7,job.move.kind);
+            bool reserve=(bucket&3u)==0;
+            slot=reserve ? family*(s.width/32)+(int)((bucket>>2)%(s.width/32)) :
+                           s.width/4+(int)((bucket>>2)%(3*s.width/4));
+        }
         s.edge[id]=job;
-        atomicMax(s.picks+slot,risk_priority(b,r,id));
+        s.slot_ref[id]=slot;
+        atomicMax(s.picks+slot,risk_priority(p,b,r,id,w->scout));
     }
-    if (completed) atomicAdd(&o->risk.completed,completed);
-    if (unknown) atomicAdd(&o->risk.uncertain,unknown);
+    if (completed) atomicAdd(w->scout?&o->extra.completed:&o->risk.completed,completed);
+    if (unknown+random && !w->scout) atomicAdd(&o->risk.uncertain,unknown+random);
+    if (eligible) atomicAdd(&s.eligible,eligible);
+    if (unknown) atomicAdd(&s.undecided,unknown);
+    if (random) atomicAdd(&s.chance,random);
+    if (skips) atomicAdd(&s.rejected,skips);
+    if (policy) atomicAdd(&s.policy,policy);
+    if (cuts) atomicAdd(&s.cut,cuts);
+    if (high) atomicMax(&s.high_time,high);
+    if (low<=DEPTH) atomicMin(&s.low_time,low);
+    if (short_n) atomicAdd(&o->hybrid.short_edges,short_n);
+    if (mid_n) atomicAdd(&o->hybrid.mid_edges,mid_n);
+    if (long_n) atomicAdd(&o->hybrid.long_edges,long_n);
+}
+// Collisions in a tactical bucket are not position equality. Fill empty
+// slots deterministically, admitting every valid child when the layer fits.
+// When it does not, stratify over the losing edges without replacement.
+extern "C" __global__ void risk_refill(Work* w,Output* o,int level) {
+    RiskWork& s=w->rescue;
+    if (!s.n || !s.eligible || s.n<=s.width) return;
+    if (s.eligible>s.width && level>=8 && w->scout%3!=0) return;
+    const int N=128;
+    __shared__ int vacancy[N+1],out[N+1];
+    int t=threadIdx.x, begin=t*s.n/N,end=(t+1)*s.n/N;
+    int left=t*s.width/N,right=(t+1)*s.width/N;
+    int n=0,excess=0;
+    for (int i=left;i<right;++i) n+=!s.picks[i];
+    for (int i=begin;i<end;++i) {
+        int slot=s.slot_ref[i];
+        if (slot>=0 && (s.picks[slot]&65535ull)!=(unsigned)(65535-i)) ++excess;
+    }
+    vacancy[t]=n; out[t]=excess;
+    __syncthreads();
+    if (!t) {
+        int holes=0,m=0;
+        for (int i=0;i<N;++i) {
+            int v=vacancy[i],x=out[i]; vacancy[i]=holes; out[i]=m;
+            holes+=v; m+=x;
+        }
+        vacancy[N]=lo(holes,m); out[N]=m;
+        o->hybrid.recovered+=vacancy[N];
+    }
+    __syncthreads();
+    int needed=vacancy[N], total=out[N];
+    if (!needed) return;
+    int j=vacancy[t];
+    for (int i=left;i<right;++i) if (!s.picks[i]) s.holes[j++]=i;
+    __syncthreads();
+    int rank=out[t];
+    int shift=w->scout>1 ? (int)(policy_seed(level+19,w->scout)%(unsigned)total):0;
+    for (int i=begin;i<end;++i) {
+        int slot=s.slot_ref[i];
+        if (slot<0 || (s.picks[slot]&65535ull)==(unsigned)(65535-i)) continue;
+        int r=(rank++ + shift)%total;
+        int k=(r*needed)/total;
+        if ((k*total+needed-1)/needed==r) s.picks[s.holes[k]]=65535u-i;
+    }
 }
 extern "C" __global__ void risk_keep(const Request* q,Work* w,int level) {
     RiskWork& s=w->rescue;
@@ -3906,8 +5212,69 @@ extern "C" __global__ void risk_keep(const Request* q,Work* w,int level) {
     if (r.turns>=s.target || r.length>=ACTIONS) return;
     Lane& next=w->lanes[level&1][j];
     next.plan=r; next.board=b;
+    // All writes precede the comparison kernel. Links only locate potential
+    // matches and are never used to decide a winner without equality.
+    unsigned hash=risk_bucket(b,r);
+    int slot=(int)(hash&(2*s.width-1));
+    next.search_id=(int)hash;
+    next.trials=1;
+    s.link[j]=atomicExch(s.heads+slot,j+1);
+    s.counts[j]=-1;
+    atomicAdd(&s.materialized,1);
+}
+// All boards originate from one zero-initialised Input. Include inactive
+// storage as well. This conservatively misses some merges when a stale
+// slot differs, but never equates a different cooldown, queue or AI phase.
+__device__ __noinline__ bool identical_position(const Board& a,const Board& b) {
+    const unsigned* x=(const unsigned*)&a;
+    const unsigned* y=(const unsigned*)&b;
+    for (int k=0;k<(int)(sizeof(Board)/sizeof(unsigned));++k)
+        if (x[k]!=y[k]) return false;
+    return true;
+}
+__device__ int equivalent_frontier(const Lane& a,const Lane& b,int left,int right) {
+    const Plan& u=a.plan;
+    const Plan& v=b.plan;
+    if (a.search_id!=b.search_id || u.turns!=v.turns || u.split || v.split ||
+        u.model_unknown || v.model_unknown || u.collected || v.collected ||
+        (u.actions[u.length-1].kind==FLIP)!=(v.actions[v.length-1].kind==FLIP)) return 0;
+    // The observable opening can carry its own hidden response and cost.
+    // Frontier pooling is disabled altogether in those encounters.
+    if (u.revived>v.revived || u.hits>v.hits || u.lost>v.lost ||
+        u.shield_breaks>v.shield_breaks || u.uses>v.uses || u.first_hits>v.first_hits ||
+        u.first_lost>v.first_lost || u.first_shield_breaks>v.first_shield_breaks ||
+        u.first_revived>v.first_revived || u.first_progress>v.first_progress ||
+        u.statue_fell>v.statue_fell || u.progress<v.progress || u.score<v.score) return 0;
+    bool dominates=u.revived<v.revived || u.hits<v.hits || u.lost<v.lost ||
+        u.shield_breaks<v.shield_breaks || u.uses<v.uses || u.first_hits<v.first_hits ||
+        u.first_lost<v.first_lost || u.first_shield_breaks<v.first_shield_breaks ||
+        u.first_revived<v.first_revived || u.first_progress<v.first_progress ||
+        u.statue_fell<v.statue_fell || u.progress>v.progress || u.score>v.score;
+    if (!dominates && left>=right) return 0;
+    if (!identical_position(a.board,b.board)) return 0;
+    return dominates?2:1;
+}
+extern "C" __global__ void risk_merge(const Request* q,Work* w,Output* o,int level) {
+    RiskWork& s=w->rescue;
+    int j=blockIdx.x*blockDim.x+threadIdx.x;
+    if (!s.n || j>=s.width || !s.counts[j]) return;
+    const Lane* lanes=w->lanes[level&1];
+    const Lane& node=lanes[j];
+    int loser=0;
+    if (!o->extra.draw_roots && q->data.board.lights<0) {
+        int slot=node.search_id&(2*s.width-1);
+        // Strict Pareto order plus a stable index for ties is transitive.
+        // Traverse even eliminated entries. No reads of other threads' counts.
+        for (int i=s.heads[slot]-1;i>=0;i=s.link[i]-1) if (i!=j)
+            loser=hi(loser,equivalent_frontier(lanes[i],node,i,j));
+    }
+    if (loser) {
+        s.counts[j]=0;
+        atomicAdd(loser==2 ? &o->hybrid.dominated : &o->hybrid.merged,1);
+        return;
+    }
     RiskMoves opts={-1,0,0,-1,{}};
-    rescue_options(p,b,r,opts);
+    rescue_options(q->data,node.board,node.plan,opts);
     s.counts[j]=opts.count;
 }
 extern "C" __global__ void risk_advance(const Request* q,Work* w,Output* o,int level) {
@@ -3917,35 +5284,85 @@ extern "C" __global__ void risk_advance(const Request* q,Work* w,Output* o,int l
     const int nthreads=128;
     __shared__ int sums[nthreads],live[nthreads],best[nthreads];
     int t=threadIdx.x,step_size=s.width/nthreads,first=t*step_size;
+    for (int i=t;i<2*s.width;i+=nthreads) s.heads[i]=0;
     int sum=0, count=0, select=-1;
     for (int i=first;i<first+step_size;++i) {
         sum+=s.counts[i]; count+=s.counts[i]>0; s.ends[i]=sum;
     }
-    for (int i=t;i<lo(RESCUE_WIDTH,s.n);i+=nthreads)
-        if (w->rows[i].length && (select<0 || rescue_better(w->rows[i],w->rows[select],w->repeat))) select=i;
+    for (int i=t;i<lo(w->scout?RESCUE_WIDTH:BASE_WIDTH,s.n);i+=nthreads)
+        if (w->rows[i].length && (select<0 || (w->scout ? scout_better(w->rows[i],w->rows[select],w->due) :
+                                                 rescue_better(w->rows[i],w->rows[select],w->repeat)))) select=i;
     sums[t]=sum; live[t]=count; best[t]=select;
     __syncthreads();
     if (!t) {
         int total=0,kept=0,win=-1;
         for (int j=0;j<nthreads;++j) {
             int k=best[j];
-            if (k>=0 && (win<0 || rescue_better(w->rows[k],w->rows[win],w->repeat))) win=k;
+            if (k>=0 && (win<0 || (w->scout ? scout_better(w->rows[k],w->rows[win],w->due) :
+                                    rescue_better(w->rows[k],w->rows[win],w->repeat)))) win=k;
             int part=sums[j]; sums[j]=total; total+=part; kept+=live[j];
         }
-        if (win>=0) rescue_adopt(*o,w->rows[win]);
+        if (win>=0 && w->scout) {
+            if (scout_better(w->rows[win],w->trial,w->due)) w->trial=w->rows[win];
+        } else if (win>=0) {
+            const Plan& v=w->rows[win];
+            if (!(o->risk.cause&R_IWAO)) rescue_adopt(*o,v);
+            else if (v.alive && !v.urgent &&
+                !v.uses && !v.revived && !v.lost && !v.hits && !v.shield_breaks &&
+                (v.complete || (makes_progress(v) && v.turns>=s.base.horizon))) {
+                o->runner=o->best; o->best=v; o->risk.improved=1;
+            }
+        }
         RiskReport& r=o->risk;
-        r.depth=level+1; r.attempts+=s.n; r.kept+=kept; r.replayed+=kept;
-        r.peak=hi(r.peak,kept);
-        const Plan& a=o->best;
+        HybridReport& y=o->hybrid;
+        y.edges+=s.n; y.selected+=s.eligible; y.retained+=kept;
+        y.max_nodes=hi(y.max_nodes,kept);
+        y.overflow+=hi(0,s.eligible-s.materialized);
+        y.gaps+=s.gaps;
+        y.full_frontiers+=s.eligible==s.materialized && s.n==s.total;
+        y.bounded+=s.cut; y.skipped+=hi(0,s.total-s.n);
+        y.unknown+=s.undecided; y.stochastic+=s.chance;
+        y.invalid+=s.rejected; y.avoided+=s.policy;
+        y.deepest_turns=hi(y.deepest_turns,s.high_time);
+        if (!level) {
+            int joint=hi(0,s.n-w->firsts);
+            y.potion_pairs+=lo(joint,s.opening_ends[DICE*DICE-1]);
+            y.triple_moves+=hi(0,lo(joint,s.opening_ends[TRIPLES-1])-s.opening_ends[DICE*DICE-1]);
+            y.big_moves+=hi(0,joint-s.opening_ends[TRIPLES-1]);
+        }
+        bool kicks=q->data.free_flip && q->data.board.special==SHARP_TURN;
+        int min_paid=lo(s.high_time,s.low_time);
+        if (w->scout) y.scout_edges+=s.n;
+        else {
+            if (kicks && total && level+1==2*MAIN_LIMIT && !y.truncated_at)
+                y.truncated_at=level+1;
+            if (!y.truncated_at && (s.total>s.n || s.eligible>s.materialized)) y.truncated_at=level+1;
+            if (!y.lost_at && (s.gaps || s.undecided || s.chance || s.policy)) y.lost_at=level+1;
+            if (!y.truncated_at && !y.lost_at) {
+                y.prefix_actions=level+1;
+                y.prefix_paid=kicks ? min_paid : lo(s.high_time,q->data.free_flip?(level+1)/2:level+1);
+            }
+        }
+        reset_frontier(s);
+        if (w->scout) {
+            ExtraReport& x=o->extra;
+            x.attempts+=s.n; x.checked+=kept;
+            x.deepest=hi(x.deepest,level+1);
+        } else {
+            r.depth=level+1; r.attempts+=s.n; r.kept+=kept; r.replayed+=kept;
+            r.peak=hi(r.peak,kept);
+        }
+        const Plan& a=w->scout?w->trial:o->best;
         // Never stop on a speculative zero-cost partial prefix. A clean clear
         // at the earliest reachable turn can stop the remaining empty graph nodes.
-        bool clean=a.complete && a.alive && !a.lost && !a.hits && !a.revived &&
+        bool clean=a.length && a.complete && a.alive && !a.lost && !a.hits && !a.revived &&
                    !a.shield_breaks && !a.uses && (!w->repeat || makes_progress(a));
-        bool done=clean && (q->data.free_flip ? (level+2)/2>=a.turns : level+1>=a.turns);
-        if (level+1>=ACTIONS || (!q->data.free_flip && level+1>=s.target)) done=true;
+        bool done=clean && (kicks ? min_paid>=a.turns : q->data.free_flip ? (level+2)/2>=a.turns : level+1>=a.turns);
+        if (level+1>=(w->scout?ACTIONS:2*MAIN_LIMIT) || (!q->data.free_flip && level+1>=s.target)) done=true;
         s.total=done?0:total;
         s.n=lo(s.total,lo(RESCUE_EDGES,s.width*12));
-        r.discarded+=s.total-s.n;
+        if (w->scout) o->extra.active=s.n;
+        else r.discarded+=s.total-s.n;
     }
     __syncthreads();
     for (int i=first;i<first+step_size;++i) s.ends[i]+=sums[t];
@@ -3953,4 +5370,117 @@ extern "C" __global__ void risk_advance(const Request* q,Work* w,Output* o,int l
 extern "C" __global__ void risk_finish(const Request* q,Work* w,Output* o) {
     if (blockIdx.x || threadIdx.x || !o->risk.cause) return;
     o->dice_trials=w->dice_budget && (!o->best.alive || o->best.lost || o->best.revived) ? w->dice_budget : 0;
+}
+
+// Extra time is scheduled in short, interruptible groups of GPU layers. A pass
+// owns a different bucket layout and a fixed end turn. Only lines that survived
+// to that turn, won, or reached a real observation boundary can be published.
+extern "C" __global__ void extra_start(const Request* q,Work* w,Output* o,int pass) {
+    int i=threadIdx.x;
+    RiskWork& s=w->rescue;
+    if (!i) {
+        w->scout=pass; w->trial.length=0;
+        s.base=o->best;
+        // First keep the previous 2048-slot pass. Then widen when there is
+        // a concrete threat, with a different grouping for each pass.
+        s.width=pass>1 && (o->extra.flags&~X_KOWA) ? RESCUE_WIDTH : BASE_WIDTH;
+        o->extra.width=hi(o->extra.width,s.width);
+        s.target=o->extra.target;
+        s.n=lo(RESCUE_EDGES,s.total=s.roots);
+        o->extra.active=s.n;
+        reset_frontier(s);
+    }
+    for (int j=i;j<RESCUE_WIDTH;j+=blockDim.x) s.picks[j]=0;
+    for (int j=i;j<RESCUE_WIDTH*2;j+=blockDim.x) s.heads[j]=0;
+}
+__device__ bool should_replace(const Work& w,const ExtraReport& x,const Plan& a,const Plan& b) {
+    if (!a.length || !a.alive || !x.flags) return false;
+    // Compare complete response histories, not the raw HP before a reveal.
+    // Incomplete alternatives are never a reason to discard a supported plan.
+    if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a);
+    if (a.reply_partial && !b.reply_partial) return false;
+    if (a.response || b.response || a.light_cost || b.light_cost || (x.flags&X_LIGHT)) {
+        int candidate=protected_cost(a),current=protected_cost(b);
+        if (candidate!=current) return candidate<current;
+        if (b.reply_partial && !a.reply_partial) return true;
+        if ((x.flags&X_LIGHT) && !a.complete) return false;
+    }
+    if (!b.alive) return true;
+    if (a.revived!=b.revived) return a.revived<b.revived;
+    bool late=x.delayed && x.exposed;
+    // A promised hit that is merely late is never sufficient reason to get
+    // hurt. Only charge the cost of an actual reply past the old horizon.
+    int baseline=b.lost+((x.flags&X_REPLY)?x.cutoff:0);
+    if (w.stalled>=DEPTH && makes_progress(b) && !a.boundary && !a.complete &&
+        (!makes_progress(a) || a.first_progress>b.first_progress)) return false;
+    bool deadlock=(x.flags&X_REPEAT) && w.stalled>=DEPTH && !makes_progress(b) &&
+                  !b.boundary && !b.complete && makes_progress(a) && a.first_progress<=w.due;
+    if (!deadlock && !(x.flags&X_REPLY)) {
+        int chance=compare_chance(a,b);
+        if (chance) return chance>0;
+        if (a.hits!=b.hits) return a.hits<b.hits;
+    }
+    if (a.lost>baseline && !deadlock) return false;
+    if (a.lost==baseline && a.shield_breaks>b.shield_breaks && !deadlock) return false;
+    if (b.complete && !a.complete && (a.lost>=b.lost || a.urgent)) return false;
+    if (a.lost<baseline || (a.lost==baseline && a.shield_breaks<b.shield_breaks)) return true;
+    if (a.first_lost>b.first_lost || (a.lost==b.lost && a.first_shield_breaks>b.first_shield_breaks)) return false;
+    if (deadlock) return true;
+    if (x.cutoff && a.lost==baseline && makes_progress(a) &&
+        a.first_progress<b.first_progress && (!a.urgent || a.complete || a.boundary)) return true;
+    if (a.lost>b.lost || a.shield_breaks>b.shield_breaks) return false;
+    if (a.uses-a.trade>b.uses-b.trade) return false;
+    if ((x.flags&X_KOWA) && (a.complete || (a.boundary && !b.boundary))) return true;
+    if (a.complete && !b.complete) return true;
+    if (a.urgent && !b.urgent && !a.clear) return false;
+    if (late && makes_progress(a) && a.first_progress<b.first_progress) return true;
+    return scout_better(a,b,w.due);
+}
+extern "C" __global__ void extra_publish(const Request* q,const Openings* pools,Work* w,Output* o,Journal* h,int final) {
+    if (blockIdx.x || threadIdx.x) return;
+    ExtraReport& x=o->extra;
+    if (!final) {
+        if (x.active) ++x.partial;
+        else ++x.rounds;
+        bool changes=w->trial.length && scout_better(w->trial,w->confirmed,w->due);
+        const Plan& old=w->confirmed.length?w->confirmed:o->best;
+        bool switched=changes && (!old.length || old.potion!=w->trial.potion ||
+                       !same_move(old.actions[0],w->trial.actions[0]));
+        if (changes)
+            w->confirmed=w->trial;
+        const Plan& a=w->confirmed;
+        // Once the move has stabilized up to a known reinforcement, more
+        // passes cannot reveal the new enemies. Replan when the wave arrives.
+        // Never treat this as a certified clear, or apply it to a damage,
+        // shield, repetition, blocked smoke, or exposed-horizon rescue.
+        const Plan& leader=a.length?a:o->best;
+        bool stable=x.flags==X_KOWA && !x.active && !switched && leader.length &&
+            leader.alive && !leader.lost && !leader.revived && !leader.hits &&
+            !leader.shield_breaks && !leader.uses && leader.boundary &&
+            (leader.model_unknown&~64)==1 && makes_progress(leader) &&
+            leader.first_progress<=w->due && !kowa_cover(q->data,q->data.board);
+        x.stable=stable?x.stable+1:0;
+        x.settled=x.stable>=3 && x.rounds>=4;
+        x.certified=a.length && checked_reply(a) && !a.hits &&
+            !(a.model_unknown&~64) && !a.uses &&
+            (a.clear || a.complete || (!a.urgent && makes_progress(a) && a.first_progress<=w->due));
+        return;
+    }
+    if (should_replace(*w,x,w->confirmed,o->best)) {
+        o->runner=o->best; o->best=w->confirmed;
+        prefer_plain_turn(q->data,pools,o->best);
+        if (o->best.uses && o->best.potion!=DICE) rescue_sans_item(q->data,pools,*o);
+        x.improved=1;
+    }
+    if (q->seq>=0) {
+        const Plan& a=o->best;
+        if (a.length && a.alive && makes_progress(a)) {
+            h->previous=a;
+            if (h->deadline>0 && a.first_progress>0 && a.first_progress<=a.turns)
+                h->deadline=lo(h->deadline,q->turn+a.first_progress);
+        } else h->previous.length=0;
+        h->potion_count=a.potion && a.potion<DICE ? (q->held_count>>((a.potion-1)*4))&15 : 0;
+        remember_siblings(*o,*h);
+    }
+    w->scout=0;
 }

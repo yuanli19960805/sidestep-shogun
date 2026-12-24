@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from types import SimpleNamespace as Data
 import unittest
 from unittest import mock
 
@@ -16,9 +17,10 @@ sys.path.insert(0, str(ROOT / "solver"))
 sys.path.insert(0, str(ROOT / "tests"))
 import deploy
 import detect
+import probe
 import replay
 import sidestep_worker
-from sources import Cache, REPO, RUNTIME, file_hash, render
+from sources import BRIDGE, Cache, REPO, RUNTIME, file_hash, render
 
 
 def put(root, name, data=b"fake"):
@@ -33,6 +35,51 @@ def capture(root):
 
 
 class PairedReplay(unittest.TestCase):
+    def test_each_runtime_uses_its_own_policy(self):
+        result = Data(repeated=False, budget=700, attempts=512, best=Data(potion=1), first_covered=2,
+                      first_available=2, count=456, risk=Data(attempts=17))
+        engine = Data(search=mock.Mock(return_value=result))
+        original = engine.search
+        requests = []
+
+        def reply(row):
+            requests.append(row["autoDepth"])
+            engine.search()
+            return "ok"
+
+        cb = Data(get_search=lambda: engine, CombatHistory=object, POTION=(None, "Edamame"),
+                  STANDARD_DEPTH=10, PLAN_CAPACITY=5000, answer=reply)
+        old, = replay.recommend(cb, [{}])
+        cb.STANDARD_DEPTH = 12
+        result.budget = 2200
+        result.extra = Data(attempts=23)
+        new, = replay.recommend(cb, [{}])
+        self.assertEqual(requests, [10, 12])
+        self.assertEqual((old["budget"], new["budget"]), (700, 2200))
+        self.assertEqual((old["extraTransitions"], new["extraTransitions"]), (0, 23))
+        self.assertIs(engine.search, original)
+        result.attempts = result.budget + 1
+        with self.assertRaises(ValueError):
+            replay.recommend(cb, [{}])
+
+    def test_referee_needs_observed_mechanics(self):
+        state = Data(enemies=[])
+        inspect = mock.Mock(return_value=(Data(invalid=False, chance_count=0, unknown=0, units=[Data(hp=5)]),
+                                          Data(revived=0, lost=0, shield_breaks=0)))
+        cb = Data(state_from_log=lambda row: state, MoveCode=lambda *args: args,
+                  get_search=lambda: Data(inspect=inspect), MOVE=["Attack"])
+        row = probe.basic()
+        row["runtime"]["features"] = ["mechanics"]
+        action = [0, -1, -1, -1]
+        self.assertIsNone(replay.consequence(cb, row, action))
+        inspect.assert_not_called()
+        cb.mechanical_fixes_active = lambda board: "mechanics" in board["runtime"]["features"]
+        self.assertEqual(replay.consequence(cb, row, action), [0, 0, 0, 0, 0])
+        self.assertIs(inspect.call_args.kwargs["mechanical_fixes"], True)
+        event = inspect.return_value[1]
+        event.hits, event.lost = 1, 3
+        self.assertEqual(replay.consequence(cb, row, action), [0, 0, 1, 3, 0])
+
     def test_snapshots_match_confirmed_decisions(self):
         transient = dict(type="state", seq=1, hero={"hp": 5}, enemies=[{}], tiles=[{}])
         actual = dict(transient, seq=4, hero={"hp": 4})
@@ -49,12 +96,49 @@ class PairedReplay(unittest.TestCase):
         shield = dict(dose="Shield", action=None)
         cases = [({}, move, other), ({}, other, move), ({}, move, move),
                  ({}, move, shield), ({}, None, other), ({}, move, other)]
-        lost = [0, 0, 1, 0]
-        block = [0, 0, 0, 1]
-        safe = [0, 0, 0, 0]
+        lost = [0, 0, 1, 1, 0]
+        block = [0, 0, 0, 0, 1]
+        safe = [0, 0, 0, 0, 0]
         with mock.patch.object(replay, "consequence", side_effect=[lost, block, safe, block, None, safe]):
             self.assertEqual(replay.adjudicate(None, cases),
                              ["better", "worse", "same", "reviewPotion", "unavailable", "unresolved"])
+        # Within surviving outcomes, minimize hits before gross health loss.
+        with mock.patch.object(replay, "consequence", side_effect=[[0, 0, 2, 2, 0], [0, 0, 1, 3, 0]]):
+            self.assertEqual(replay.adjudicate(None, cases[:1]), ["better"])
+
+
+class Package(unittest.TestCase):
+    def test_patch_only_bridge(self):
+        lock = json.loads((REPO / "bridge/upstream.json").read_bytes())
+        self.assertEqual(set(lock["files"]), BRIDGE)
+        self.assertRegex(lock["revision"], r"^[a-f0-9]{40}$")
+        for name, recipe in lock["files"].items():
+            with self.subTest(name=name):
+                self.assertFalse((REPO / name).exists())
+                self.assertRegex(recipe["sha256"], r"^[a-f0-9]{64}$")
+                self.assertRegex(recipe["result"], r"^[a-f0-9]{64}$")
+        self.assertFalse((REPO / "solver/cuda-toolkit.path").exists())
+
+    def test_adaptive_probe(self):
+        self.assertEqual(probe.CUDA_VERSION, "CUDA " + deploy.RELEASE)
+        self.assertEqual(probe.basic()["autoDepth"], 12)
+        stats = dict(hybrid={"enabled": True}, routeAttempts=317, targetTotal=800)
+        meta = dict(evaluatorVersion=probe.CUDA_VERSION, backend="cuda", kernel="test",
+                    searchDepth=12, depths={"12": [{}]}, runtime={"profile": "vanilla"}, forecasts=stats)
+
+        def validate(fields, depth=12):
+            text = f"VERSION {probe.CUDA_VERSION}\nBEST {depth} Attack -1 0 Attack\nANALYSIS " + json.dumps(fields)
+            return probe.validate(text, "test", 5000)
+
+        self.assertEqual(validate(meta), meta)
+        for updates in (dict(targetTotal=200), dict(targetTotal=5001), dict(routeAttempts=0), dict(hybrid=None)):
+            with self.subTest(updates=updates), self.assertRaises(RuntimeError):
+                validate(dict(meta, forecasts=dict(stats, **updates)))
+        for changes in (dict(searchDepth=10), dict(depths={"10": [{}]}), dict(kernel="stale")):
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                validate(dict(meta, **changes))
+        with self.assertRaises(RuntimeError):
+            validate(meta, depth=10)
 
 
 class Fixture(unittest.TestCase):
@@ -74,6 +158,72 @@ class Fixture(unittest.TestCase):
             put(self.stage, item)
         for item in sorted(deploy.SOLVER_FILES):
             put(self.stage, RUNTIME + "/solver/" + item, item.encode())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file sharing")
+    def test_exclusive_setup_and_launch(self):
+        import setup
+        exe = self.game / detect.GAME
+        with mock.patch.object(setup, "require_closed"):
+            with setup.exclusive(self.game):
+                self.assertEqual(exe.read_bytes(), b"fake")
+                with self.assertRaisesRegex(RuntimeError, "同一遊戲"), setup.exclusive(self.game):
+                    self.fail("concurrent installation")
+                with setup.exclusive(self.game, writing=True):
+                    with self.assertRaises(PermissionError):
+                        exe.read_bytes()
+            with setup.exclusive(self.game):
+                self.assertEqual(exe.read_bytes(), b"fake")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file sharing")
+    def test_game_starts_during_build(self):
+        import setup
+        before = capture(self.game)
+        with mock.patch.object(setup, "require_closed", side_effect=[None, RuntimeError("game opened")]), \
+             mock.patch.object(setup, "check_platform"), mock.patch.object(setup, "check_driver"), \
+             mock.patch.object(setup, "loader_needed", return_value=False), \
+             mock.patch.object(setup, "build", return_value=self.stage), self.assertRaisesRegex(RuntimeError, "game opened"):
+            setup.main(["Install", "--game", str(self.game), "--cache", str(self.scratch), "--offline"])
+        self.assertEqual(capture(self.game), before)
+
+    def test_interrupt_just_after_replace(self):
+        before = capture(self.game)
+        original = deploy.replace
+        fired = False
+
+        def interrupt(path, source):
+            nonlocal fired
+            original(path, source)
+            if not fired:
+                fired = True
+                raise KeyboardInterrupt
+
+        with mock.patch.object(deploy, "replace", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            deploy.install(self.game, self.stage)
+        self.assertEqual(capture(self.game), before)
+
+    def test_rollback_keeps_newer_external_edit(self):
+        old = put(self.game, "BepInEx/plugins/ShogunStateLogger.dll", b"old")
+        original = deploy.replace
+        recovery = self.scratch / "recovery"
+
+        def fail(path, source):
+            if path == self.game / deploy.RECEIPT:
+                old.write_bytes(b"new external content")
+                raise PermissionError("receipt locked")
+            original(path, source)
+
+        real_temp = tempfile.mkdtemp
+        def redirect(*args, **kwargs):
+            if kwargs.get("prefix") == "sidestep-recovery-":
+                return str(recovery)
+            return real_temp(*args, **kwargs)
+
+        with mock.patch.object(deploy, "replace", side_effect=fail), \
+             mock.patch.object(tempfile, "mkdtemp", side_effect=redirect), \
+             self.assertRaisesRegex(RuntimeError, "還原"):
+            deploy.install(self.game, self.stage, True)
+        self.assertEqual(old.read_bytes(), b"new external content")
+        self.assertEqual((recovery / old.relative_to(self.game)).read_bytes(), b"old")
 
     def test_nonstandard_library(self):
         other = self.scratch / "Steam"
@@ -141,6 +291,25 @@ class Fixture(unittest.TestCase):
         deploy.remove(self.game)
         self.assertEqual(capture(self.game), before)
 
+    def test_upgrade_unversioned_receipt(self):
+        before = capture(self.game)
+        old_image = RUNTIME + "/solver/cuda_search_sm80-111111111111.cubin"
+        new_image = RUNTIME + "/solver/cuda_search_sm80-222222222222.cubin"
+        put(self.stage, old_image)
+        deploy.install(self.game, self.stage)
+        receipt = self.game / deploy.RECEIPT
+        record = json.loads(receipt.read_bytes())
+        del record["release"]
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        (self.stage / old_image).unlink()
+        put(self.stage, new_image)
+        deploy.install(self.game, self.stage)
+        self.assertFalse((self.game / old_image).exists())
+        self.assertTrue((self.game / new_image).is_file())
+        self.assertEqual(json.loads(receipt.read_bytes())["release"], "9.0.0")
+        deploy.remove(self.game)
+        self.assertEqual(capture(self.game), before)
+
     def test_same_backup_for_two_targets(self):
         for name in deploy.PLUGIN_FILES:
             put(self.game, name, b"old")
@@ -156,6 +325,56 @@ class Fixture(unittest.TestCase):
         deploy.remove(self.game)
         self.assertEqual((self.game / "winhttp.dll").read_bytes(), b"loader")
         self.assertEqual(log.read_bytes(), b"local only")
+
+    def test_keep_reconfigured_loader(self):
+        (self.game / "BepInEx/plugins/other.dll").unlink()
+        put(self.stage, "winhttp.dll", b"loader")
+        put(self.stage, "doorstop_config.ini", b"original")
+        deploy.install(self.game, self.stage)
+        config = put(self.game, "doorstop_config.ini", b"customized")
+        deploy.remove(self.game)
+        self.assertEqual(config.read_bytes(), b"customized")
+        self.assertEqual((self.game / "winhttp.dll").read_bytes(), b"loader")
+        self.assertFalse((self.game / deploy.RECEIPT).exists())
+
+    def test_replace_legacy_is_limited_to_plugin_files(self):
+        put(self.game, "BepInEx/plugins/ShogunStateLogger.dll", b"previous")
+        put(self.game, RUNTIME + "/solver/rules.py", b"unmanaged")
+        before = capture(self.game)
+        with self.assertRaises(RuntimeError):
+            deploy.install(self.game, self.stage, True)
+        self.assertEqual(capture(self.game), before)
+
+    def test_corrupt_backup_stops_upgrade_and_removal(self):
+        plugin = "BepInEx/plugins/ShogunStateLogger.dll"
+        put(self.game, plugin, b"legacy")
+        deploy.install(self.game, self.stage, True)
+        put(self.game, deploy.backup_name(deploy.receipt(self.game)[plugin]["before"]), b"corrupt")
+        before = capture(self.game)
+        with self.assertRaises(RuntimeError):
+            deploy.install(self.game, self.stage, True)
+        with self.assertRaises(RuntimeError):
+            deploy.remove(self.game)
+        self.assertEqual(capture(self.game), before)
+
+    def test_removal_rollback_retains_installed_and_original_files(self):
+        put(self.game, "BepInEx/plugins/ShogunStateLogger.dll", b"legacy")
+        before = capture(self.game)
+        deploy.install(self.game, self.stage, True)
+        installed = capture(self.game)
+        original = deploy.replace
+
+        def locked(path, source):
+            if path == self.game / deploy.RECEIPT and source is None:
+                raise PermissionError("locked receipt")
+            original(path, source)
+
+        with mock.patch.object(deploy, "replace", side_effect=locked):
+            with self.assertRaisesRegex(PermissionError, "locked receipt"):
+                deploy.remove(self.game)
+        self.assertEqual(capture(self.game), installed)
+        deploy.remove(self.game)
+        self.assertEqual(capture(self.game), before)
 
     def test_tampered_receipt(self):
         deploy.install(self.game, self.stage)

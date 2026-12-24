@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from unittest.mock import patch
 
 
 def snapshots(stream, limit):
@@ -38,6 +39,7 @@ def snapshots(stream, limit):
 
 def recommend(cb, rows):
     engine = cb.get_search()
+    initial_speed = getattr(engine, "_speed", None)
     original = engine.search
     plans = []
 
@@ -46,19 +48,21 @@ def recommend(cb, rows):
         plans.append(result)
         return result
 
-    engine.search = observe
     answers = []
     for row in rows:
-        # Reproduce the shipping adapter, including sky targets and the skill map.
+        # Reproduce each release's own F9 policy, with fresh history per board.
         engine.history = cb.CombatHistory()
+        if initial_speed is not None:
+            engine._speed = initial_speed
         plans.clear()
-        response = cb.answer(dict(row, autoDepth=10, autoMode="normal"))
+        with patch.object(engine, "search", observe):
+            response = cb.answer(dict(row, autoDepth=cb.STANDARD_DEPTH, autoMode="normal"))
         if response.startswith("ERROR") or len(plans) != 1:
             answers.append(None)
             continue
         result = plans[0]
-        if result.repeated or result.budget != 3600 or result.attempts > 3600:
-            raise ValueError("Different budget or non-empty history")
+        if result.repeated or not 0 < result.attempts <= result.budget <= cb.PLAN_CAPACITY:
+            raise ValueError("Invalid main search budget or non-empty history")
         plan = result.best
         action = None
         if not plan.potion:
@@ -66,7 +70,9 @@ def recommend(cb, rows):
             action = [m.kind, m.a, m.b, m.c]
         answers.append(dict(action=action, dose=cb.POTION[plan.potion],
                             covered=result.first_covered, available=result.first_available,
-                            routes=result.attempts, distinct=result.count, extra=result.risk.attempts))
+                            routes=result.attempts, budget=result.budget, distinct=result.count,
+                            risk=result.risk.attempts,
+                            extraTransitions=getattr(getattr(result, "extra", None), "attempts", 0)))
     return answers
 
 
@@ -84,12 +90,16 @@ def consequence(cb, row, action):
     options = dict(skills={s["name"]: s.get("level", 1) for s in row.get("skills", ())},
                    coins=row.get("coins", 0), free_flip_used=row["hero"].get("freeFlipUsed", True),
                    retaliation={e["cell"]: e["retaliation"] for e in row["enemies"] if e.get("retaliation")})
+    if hasattr(cb, "mechanical_fixes_active"):
+        options["mechanical_fixes"] = cb.mechanical_fixes_active(row)
+    elif "mechanics" in ((row.get("runtime") or {}).get("features") or ()):
+        return None  # An older referee cannot resolve this mod's rules.
     board, event = cb.get_search().inspect(state, cb.MoveCode(*action), **options)
-    if board.invalid or board.chance_count or board.unknown & (2 | 4 | 8 | 64):
+    if board.invalid or board.chance_count or board.unknown & (2 | 4 | 8 | 16 | 32 | 64 | 128 | 256):
         return None
     if cb.MOVE[action[0]] == "Flip" and board.free_flip_used:
         return None
-    return [int(board.units[0].hp <= 0), event.revived, event.lost, event.shield_breaks]
+    return [int(board.units[0].hp <= 0), event.revived, getattr(event, "hits", 0), event.lost, event.shield_breaks]
 
 
 def adjudicate(cb, rows):
@@ -116,8 +126,6 @@ def adjudicate(cb, rows):
 def child(mode, directory):
     sys.path.insert(0, str(directory / "solver"))
     import cuda_backend as cb
-    if cb.STANDARD_DEPTH != 10 or cb.AUTO_BUDGETS != (3600,):
-        raise ValueError("Use a 10-turn, 3600-route runtime")
     task = {"policy": recommend, "referee": adjudicate}[mode]
     print(json.dumps(task(cb, json.load(sys.stdin))))
 
@@ -155,7 +163,7 @@ def main():
     print("盤面數", len(rows), "真實戰鬥場數未計算")
     for label, data in (("基準", a), ("候選", b)):
         print(label, {k: sum(v[k] for v in data if v) for k in
-                      ("covered", "available", "routes", "distinct", "extra")})
+                      ("covered", "available", "routes", "budget", "distinct", "risk", "extraTransitions")})
     print("首步比較", dict(Counter(summary)))
     for row, verdict in zip(rows, summary):
         if verdict in ("worse", "reviewPotion", "unresolved", "unavailable"):

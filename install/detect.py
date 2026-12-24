@@ -95,12 +95,16 @@ def game_dir(explicit=None, roots=None):
     return game
 
 
-def require_closed():
-    proc = subprocess.run([str(PS), "-NoProfile", "-NonInteractive", "-Command",
-                           "if (Get-Process -Name ShogunShowdown -ErrorAction SilentlyContinue) { exit 4 }; exit 0"],
-                          timeout=25, check=False)
+def require_closed(game):
+    check = ("$ErrorActionPreference='Stop'; "
+             "foreach ($p in (Get-Process -Name ShogunShowdown,python,pythonw -ErrorAction SilentlyContinue)) { "
+             "if ($p.ProcessName -eq 'ShogunShowdown') { exit 4 }; "
+             "if ($p.Path -and $p.Path.StartsWith($env:SIDESTEP_ROOT, [StringComparison]::OrdinalIgnoreCase)) "
+             "{ exit 5 } }; exit 0")
+    env = dict(os.environ, SIDESTEP_ROOT=str(game / "BepInEx") + os.sep)
+    proc = subprocess.run([str(PS), "-NoProfile", "-NonInteractive", "-Command", check], env=env, timeout=25)
     if proc.returncode:
-        raise RuntimeError("請關閉將軍對決後再安裝或移除。")
+        raise RuntimeError("請先關閉將軍對決並等候求解器結束，再安裝或移除。")
 
 
 def check_platform(game):

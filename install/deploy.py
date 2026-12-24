@@ -14,7 +14,8 @@ META = "BepInEx/sidestep"
 RECEIPT = META + "/install.json"
 PLUGIN_FILES = {"BepInEx/plugins/" + f for f in PLUGINS}
 SOLVER_FILES = {"rules.py", "enemy_ai.py", "cuda_search.cu", "cuda_backend.py", "sidestep_worker.py"}
-ID = "sidestep-shogun/1"
+ID = "sidestep-shogun/1"  # Receipt schema, kept stable for upgrades from 1.0.0.
+RELEASE = "9.0.0"
 
 
 def allowed(name):
@@ -122,15 +123,23 @@ def commit(game, actions):
                     if parent == game or parent.exists():
                         break
                     created.add(parent)
+                journal.append((path, saved, prev, after))
                 replace(path, source)
-                journal.append((path, saved))
                 if digest(path) != after:
                     raise RuntimeError("安裝後檔案驗證失敗。" + path.name)
         except BaseException as exc:
             errors = []
-            for path, saved in reversed(journal):
+            for path, saved, prev, after in reversed(journal):
                 try:
+                    current = digest(path)
+                    if current == prev:
+                        continue
+                    if current != after:
+                        errors.append(path.name)
+                        continue
                     replace(path, saved)
+                    if digest(path) != prev:
+                        errors.append(path.name)
                 except OSError:
                     errors.append(path.name)
             for folder in sorted(created, key=lambda x: len(x.parts), reverse=True):
@@ -142,12 +151,12 @@ def commit(game, actions):
                 # A locked game file can also prevent rollback. Preserve the
                 # rollback copies outside the game for manual recovery.
                 saved = Path(tempfile.mkdtemp(prefix="sidestep-recovery-"))
-                for path, copy in journal:
+                for path, copy, _, _ in journal:
                     if copy is not None:
                         dest = saved / path.relative_to(game)
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(copy, dest)
-                raise RuntimeError(f"部分檔案被鎖定，請保留還原資料夾 {saved}") from exc
+                raise RuntimeError(f"部分檔案被鎖定或另有變更，請保留還原資料夾 {saved}") from exc
             raise
 
 
@@ -190,7 +199,7 @@ def install(game, stage, replace_legacy=False):
         if old != prior[name]["hash"] or prior[name]["before"] is not None:
             raise RuntimeError("保留既有檔案。" + name)
         actions.append((name, old, None, None))
-    record = json.dumps({"id": ID, "files": files}, indent=2, sort_keys=True).encode()
+    record = json.dumps({"id": ID, "release": RELEASE, "files": files}, indent=2, sort_keys=True).encode()
     actions.append((RECEIPT, digest(confined(game, RECEIPT)), record, sha256(record).hexdigest()))
     commit(game, actions)
     print("已完成檔案驗證，啟動遊戲後按 F9 即可。")

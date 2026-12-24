@@ -15,7 +15,15 @@ The solver waits for you at every route choice, even a single exit. Shops, rewar
 
 ## Search and limits
 
-The default horizon is ten combat turns and the main route budget is 3,600 per decision. A separate rescue search can run on risky positions. Surviving, limiting damage, keeping shields, item cost and finishing efficiently all affect the choice. The planner reads visible drops, cooldowns, current enemy actions and some modded mechanics. Future random spawns and unrecognized mechanics can still produce injuries or defeat.
+Version 9.0.0, **Hyōshi**, prioritizes survival and a damage-free fight. It will use the last consumable if that secures a clean finish. When damage appears unavoidable, it compares hit count, gross health loss, shield breaks, consumable cost and time. Healing does not erase a hit.
+
+The GPU allocates up to **5,000 main route attempts** after probing legal openings. Ordinary horizons cover 8, 10 or 12 paid turns, with selective extensions to 16. A separate search expands individual moves, merges equivalent states and keeps distinct tactical options. In danger it can spend up to about five extra seconds checking lines as far as 24 paid turns. Extra time is checked between GPU batches. Free turns and potions do not advance the clock. The delay limit belongs to the current fight and does not limit its duration.
+
+Outcomes share the decisions made before a reveal. Known uniform combo draws and Sato's weighted copies can use different replies once the outcome becomes visible. Missing copy history, new enemies and incomplete models limit the estimate. Check `forecasts.hybrid` and `outcomeScope` in the local analysis. Zero predicted damage for a prefix is no guarantee of a clean victory. The game is read again before the next command.
+
+The search can plan several consumables before the same attack. It commits one item at a time and checks the resulting board. Expanded bags use selected orders. With the Monk and Two-Faced Dancer, consecutive free turns can set up a kick. The solver accounts for the curse and keeps useful sequences.
+
+Opening the Unity Mod Manager panel discards pending answers. Closing it refreshes the detected mod set. Press F9 to cancel even during the danger search. The installer and the solver do not upload gameplay records.
 
 The runtime recognizes enabled BepInEx and Unity Mod Manager entries. It distinguishes vanilla, modded and uncertain environments. Recognition does not imply complete rules coverage. Unsupported tile data can pause the solver. The optional Frame Guard plug-in caches narrowly matched reflection lookups in Heroes Expanded and Mechanical Fixes.
 

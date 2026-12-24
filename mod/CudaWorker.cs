@@ -62,10 +62,11 @@ internal static class CudaWorker
         worker = null;
     }
 
-    internal static string Exchange(string folder, string board)
+    internal static string Exchange(string folder, string board, Func<bool> cancelled)
     {
         lock (Gate)
         {
+            if (cancelled()) throw new OperationCanceledException();
             try
             {
                 if (worker == null || worker.HasExited)
@@ -76,13 +77,19 @@ internal static class CudaWorker
                 Process current = worker;
                 object timeoutGate = new object();
                 bool done = false;
+                Stopwatch clock = Stopwatch.StartNew();
                 using (var watchdog = new Timer(delegate(object _)
                 {
                     lock (timeoutGate)
                     {
-                        if (!done) Stop(current);
+                        // Never wait for this process on Unity's main thread.
+                        if (!done && (cancelled() || clock.ElapsedMilliseconds >= 60000))
+                        {
+                            Stop(current);
+                            done = true;
+                        }
                     }
-                }, null, 60000, Timeout.Infinite))
+                }, null, 50, 50))
                 {
                     try
                     {
@@ -99,6 +106,11 @@ internal static class CudaWorker
                             (!answer.StartsWith("VERSION CUDA ", StringComparison.Ordinal) ||
                              !answer.Contains("\nANALYSIS {") || !answer.Contains("\nREPORT\n")))
                             throw new InvalidDataException("Malformed CUDA reply.");
+                        lock (timeoutGate)
+                        {
+                            if (done || cancelled()) throw new OperationCanceledException();
+                            done = true;
+                        }
                         return answer;
                     }
                     finally { lock (timeoutGate) done = true; }

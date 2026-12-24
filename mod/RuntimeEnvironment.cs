@@ -18,6 +18,7 @@ public partial class StateLoggerPlugin
         private static FieldInfo uiInstance, uiOpen;
         private static int epoch, observed = -1;
         private static float nextScan;
+        private static bool panelWasOpen;
         private static readonly string[] Known = {
             "EnemyBossRandomizerElite", "ShogunShowdownHeroesExpanded",
             "ShogunShowdownWeaponsExpanded", "ShogunShowdownMechanicalFixes",
@@ -79,7 +80,8 @@ public partial class StateLoggerPlugin
             foreach (var plugin in Chainloader.PluginInfos)
             {
                 if (plugin.Key == "local.shogunautoplay.statelogger" ||
-                    plugin.Key == "sidestep.shogun.frameguard") continue;
+                    plugin.Key == "sidestep.shogun.frameguard" ||
+                    plugin.Key == "local.shogunshowdown.warriorgamble.zhhant") continue;
                 if (plugin.Value.Instance == null) continue;
                 if (!plugin.Value.Instance.isActiveAndEnabled) continue;
                 unknown++;
@@ -129,15 +131,18 @@ public partial class StateLoggerPlugin
         {
             float now = Time.realtimeSinceStartup;
             int current = Interlocked.CompareExchange(ref epoch, 0, 0);
-            if (now < nextScan && observed == current) return;
-            nextScan = now + 2f;
             string value;
             try
             {
                 if (observed != current) FindManager();
+                bool open = PanelOpen();
+                bool closed = panelWasOpen && !open;
+                panelWasOpen = open;
+                if (!closed && now < nextScan && observed == current) return;
                 value = Detect();
             }
             catch { value = "{\"profile\":\"unknown\",\"incomplete\":true}"; }
+            nextScan = now + 2f;
             observed = current;
             if (value == Snapshot) return;
             Snapshot = value;

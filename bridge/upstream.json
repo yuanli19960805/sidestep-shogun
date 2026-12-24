@@ -8,7 +8,7 @@
     },
     "mod/SolverBridge.cs": {
       "sha256": "257547961cd5c693fa8430067c484d6b6bf1e394361b8b52555df9a48151cec0",
-      "result": "51768790b9c630e85b658c2ae64b3854fd9ff8839329f9ba11f77a4572795ff1",
+      "result": "279705c1097c762159b317467671e5396a01ecbf4d771893fe9f64b1a99a3206",
       "edits": [
         [
           1,
@@ -40,6 +40,20 @@
           ]
         ],
         [
+          45,
+          1,
+          [
+            [
+              [
+                45,
+                0,
+                12
+              ],
+              "object active;"
+            ]
+          ]
+        ],
+        [
           49,
           1,
           [
@@ -47,22 +61,113 @@
               [
                 49,
                 0,
-                39
+                35
               ],
-              " || finished != null; } }"
+              "active != null || finished != null; } }"
+            ],
+            [
+              50,
+              0,
+              5
+            ],
+            "",
+            "    public void Cancel()",
+            [
+              48,
+              0,
+              5
+            ],
+            [
+              "       ",
+              [
+                49,
+                13,
+                15
+              ],
+              "active = null; finished = null; }"
             ]
           ]
         ],
         [
-          92,
-          33,
+          54,
+          2,
+          [
+            "        object request = new object();",
+            [
+              [
+                54,
+                0,
+                22
+              ],
+              "active = request; }"
+            ],
+            [
+              [
+                55,
+                0,
+                76
+              ],
+              ", request",
+              [
+                55,
+                76,
+                6
+              ]
+            ]
+          ]
+        ],
+        [
+          71,
+          1,
           [
             [
-              "        return CudaWorker.Exchange(AutoplayDirectory, ",
               [
-                112,
-                40,
-                11
+                71,
+                0,
+                56
+              ],
+              ", object request)"
+            ]
+          ]
+        ],
+        [
+          76,
+          1,
+          [
+            [
+              [
+                76,
+                0,
+                27
+              ],
+              "CudaWorker.Exchange(AutoplayDirectory, ",
+              [
+                76,
+                38,
+                9
+              ],
+              ","
+            ],
+            "                delegate { lock (gate) { return active != request; } }));"
+          ]
+        ],
+        [
+          85,
+          0,
+          [
+            "            if (active != request) return;"
+          ]
+        ],
+        [
+          86,
+          38,
+          [
+            [
+              "            active",
+              [
+                107,
+                25,
+                8
               ]
             ]
           ]
@@ -78,7 +183,15 @@
               13
             ],
             "                result.Error = line.Substring(\"ERROR \".Length);",
-            "                return result;",
+            [
+              "                ",
+              [
+                67,
+                12,
+                14
+              ],
+              ""
+            ],
             [
               119,
               0,
@@ -108,7 +221,7 @@
     },
     "mod/StateLogger.cs": {
       "sha256": "2bbfec7c96ab0228540428f379a371a47525b5bcce80cf77f499dda6a769f7c7",
-      "result": "4f3622f3e02eff3082b1afb203b746daa2403fbb062ba283f7a7721ba219fbdc",
+      "result": "45d4fe9a4a0052c2c1a8f997f96085a6b7289da2d53116b5f1d65871147d97ac",
       "edits": [
         [
           9,
@@ -142,12 +255,7 @@
                 0,
                 75
               ],
-              "3",
-              [
-                29,
-                76,
-                6
-              ]
+              "32.0\")]"
             ],
             [
               [
@@ -162,6 +270,13 @@
                 42
               ]
             ]
+          ]
+        ],
+        [
+          37,
+          0,
+          [
+            "    private static readonly FieldInfo SatoCopyField = typeof(SatoBoss).GetField(\"lastTileCopied\", AnyInstance);"
           ]
         ],
         [
@@ -202,22 +317,44 @@
           88,
           0,
           [
-            "        Logger.LogInfo(\"Combat-only CUDA autoplay. F9 depth 10, up to 3600 routes. Player controls rewards, shops and maps.\");"
+            "        Logger.LogInfo(\"Combat-only CUDA autoplay. F9 adaptive CUDA search, up to 5000 main routes and 24 turns in danger. Player controls rewards, shops and maps.\");"
           ]
         ],
         [
           102,
-          0,
+          2,
           [
             "            RuntimeEnvironment.Refresh();",
-            "            ReadContinuousPlayControls();"
-          ]
-        ],
-        [
-          104,
-          0,
-          [
-            "            AdvanceContinuousPlay();"
+            "            if (ReadContinuousPlayControls())",
+            [
+              300,
+              0,
+              13
+            ],
+            [
+              "                ",
+              [
+                102,
+                12,
+                21
+              ],
+              ""
+            ],
+            [
+              "                ",
+              [
+                103,
+                12,
+                13
+              ],
+              ""
+            ],
+            "                AdvanceContinuousPlay();",
+            [
+              308,
+              0,
+              13
+            ]
           ]
         ],
         [
@@ -281,6 +418,7 @@
           186,
           2,
           [
+            "        if (IsAutoplayDepth(depthToPlay) && autoplayMode == AutoplayMode.Off) return;",
             "        if (analysisMode != AutoplayMode.Off && analysisMode != autoplayMode)"
           ]
         ],
@@ -311,8 +449,8 @@
               9
             ],
             "",
-            "        if (result.Error == null && analysisMode == AutoplayMode.Fast && !result.FastAutoplay)",
-            "            result.Error = \"the installed solver did not return a fast CUDA result\";",
+            "        if (result.Error == null && (analysisMode == AutoplayMode.Fast) != result.FastAutoplay)",
+            "            result.Error = \"the installed solver returned the wrong CUDA mode\";",
             [
               187,
               0,
@@ -374,7 +512,15 @@
             ],
             "            Room room = CombatSceneManager.Instance.Room;",
             "            Cell here = Globals.Hero.Cell;",
-            "            PotionsManager manager = PotionsManager.Instance;",
+            [
+              "            ",
+              [
+                1099,
+                8,
+                49
+              ],
+              ""
+            ],
             "            PotionPickup current = null;",
             "            if (manager != null && manager.CanPickUpPotion && here != null &&",
             "                room != null && room.Pickups != null)",
@@ -487,7 +633,15 @@
               0,
               13
             ],
-            "                analysis = null;",
+            [
+              "                ",
+              [
+                173,
+                8,
+                16
+              ],
+              ""
+            ],
             "                nextAutomaticAction = Time.realtimeSinceStartup + 0.04f;",
             [
               343,
@@ -629,6 +783,21 @@
           ]
         ],
         [
+          327,
+          0,
+          [
+            "            int beforeTurn = turn;",
+            "            bool freePlay = decision.Tile.Attack.TileEffect == TileEnums.TileEffectEnum.FreePlay;"
+          ]
+        ],
+        [
+          333,
+          0,
+          [
+            "            else NoteQueuedTile(beforeTurn, freePlay);"
+          ]
+        ],
+        [
           464,
           0,
           [
@@ -685,6 +854,20 @@
           ]
         ],
         [
+          520,
+          1,
+          [
+            [
+              [
+                520,
+                0,
+                69
+              ],
+              ", tiles);"
+            ]
+          ]
+        ],
+        [
           523,
           1,
           [
@@ -700,6 +883,20 @@
                 56,
                 9
               ]
+            ]
+          ]
+        ],
+        [
+          558,
+          1,
+          [
+            [
+              [
+                558,
+                0,
+                84
+              ],
+              ", List<Tile> tiles)"
             ]
           ]
         ],
@@ -783,6 +980,14 @@
               0,
               9
             ]
+          ]
+        ],
+        [
+          601,
+          0,
+          [
+            "            if (enemy is SatoBoss)",
+            "                sb.Append(\",\\\"lastSatoTile\\\":\").Append(LastSatoTile(enemy, tiles).ToString(CultureInfo.InvariantCulture));"
           ]
         ],
         [
@@ -930,13 +1135,29 @@
               0,
               17
             ],
-            "                catch (Exception ex)",
+            [
+              "                ",
+              [
+                105,
+                8,
+                20
+              ],
+              ""
+            ],
             [
               303,
               0,
               17
             ],
-            "                    if (instance != null) instance.ReportError(ex);",
+            [
+              "                    ",
+              [
+                1291,
+                12,
+                47
+              ],
+              ""
+            ],
             [
               307,
               0,
@@ -1039,12 +1260,82 @@
               ]
             ]
           ]
+        ],
+        [
+          1156,
+          0,
+          [
+            "    // Use the same deck snapshot as BuildTilesJson. Sato's copy history is",
+            "    // a Unity object reference, including when that tile is now queued.",
+            "    private static int LastSatoTile(Enemy enemy, List<Tile> tiles)",
+            [
+              43,
+              0,
+              5
+            ],
+            "        if (SatoCopyField == null || SatoCopyField.FieldType != typeof(Tile)) return -2;",
+            [
+              100,
+              0,
+              11
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            "            Tile last = (Tile)SatoCopyField.GetValue(enemy);",
+            "            if (last == null) return -1;",
+            "            int found = -2;",
+            "            for (int i = 0; i < tiles.Count; ++i)",
+            [
+              300,
+              0,
+              13
+            ],
+            "                if (tiles[i] != last) continue;",
+            "                if (found >= 0 || i >= 10) return -2;",
+            "                found = i;",
+            [
+              308,
+              0,
+              13
+            ],
+            "            return found;",
+            [
+              98,
+              0,
+              9
+            ],
+            "        catch (Exception) { return -2; }",
+            [
+              78,
+              0,
+              5
+            ],
+            ""
+          ]
+        ],
+        [
+          1165,
+          0,
+          [
+            "        new[] { \"spawningCountdown\", \"spawningCountdown\" },",
+            "        new[] { \"maxEnemies\", \"maxEnemies\" },"
+          ]
+        ],
+        [
+          1339,
+          0,
+          [
+            "            instance.queuedTileTurn = null;"
+          ]
         ]
       ]
     },
     "solver/enemy_ai.py": {
       "sha256": "ecf79585d39fa7adfbdfd8261a26bf4b8f449bb22ea907317a4e76a4407e5b2a",
-      "result": "872666c806a779a64e1cbda267c08404058ee3a2a848552e45692beb0f8d663b",
+      "result": "9745ff8dacef797b7bc401d2c88366d6887c0b9fe1c91b421f268574ac602128",
       "edits": [
         [
           30,
@@ -1052,6 +1343,13 @@
           [
             "    \"Kunai\": (2, list(range(1, 11)), True),  # Two separately targeted hits from the corrupted statue.",
             "    \"TurnAround\": (1, [-1, 1], False),  # Statue's second arrow sequence hits both neighbours."
+          ]
+        ],
+        [
+          50,
+          0,
+          [
+            "    \"ShieldAllied\": (0, list(range(1, 11)), False),"
           ]
         ],
         [
@@ -1064,15 +1362,21 @@
                 0,
                 87
               ],
-              "Curse\")}"
-            ]
+              "Curse\"),"
+            ],
+            "                (\"Kabukai\", \"CopycatMirror\")}"
           ]
+        ],
+        [
+          332,
+          2,
+          []
         ]
       ]
     },
     "solver/rules.py": {
       "sha256": "3aac59a56fb6263b71cce92033acc336fa117d5a58dd4da244925aa93e250a18",
-      "result": "a3eeade4be6375e385b8588de632477098fd2d518ca6068d9074c521fade8ae2",
+      "result": "5595b7d387140aed54074ef15edcab6008be9683d1f26f689af1a1d64f74beb6",
       "edits": [
         [
           257,
@@ -1119,6 +1423,9 @@
           399,
           0,
           [
+            "        if enemy.kind == \"Shinobi\" and isinstance(last, int):",
+            "            # StateLogger records ShinobiEnemy.prevAttack as AttackEnum before its first play.",
+            "            last = {15: \"SmokeBomb\", 18: \"Shuriken\"}.get(last)",
             "        if enemy.kind == \"Warden\":",
             "            # WardenEnemy.previousAttack is an AttackEnum, not a tile name.",
             "            # Keep a named / queued tile for older logs and unknown enum values.",
@@ -1126,6 +1433,36 @@
             "                last = {20: \"Curse\", 28: \"Summon\"}.get(last)",
             "            if not last and memory.get(\"lastTilePlayed\") in (\"Curse\", \"Summon\"):",
             "                last = memory[\"lastTilePlayed\"]"
+          ]
+        ],
+        [
+          405,
+          0,
+          [
+            "        if enemy.kind == \"KowaBoss\":",
+            "            enemy.ai_wait = memory.get(\"spawningCountdown\")",
+            "            enemy.ai_wait_full = memory.get(\"maxEnemies\", 3)"
+          ]
+        ],
+        [
+          415,
+          1,
+          [
+            [
+              [
+                415,
+                0,
+                55
+              ],
+              "((",
+              [
+                415,
+                55,
+                58
+              ],
+              ")"
+            ],
+            "                                  or (enemy.kind == \"Shielder\" and logged == \"ShieldAllied\"))"
           ]
         ],
         [
@@ -1206,6 +1543,14 @@
             "            and type(wave.get(\"number\")) is int and \"nextBlockedByCrowding\" in wave):",
             "        threshold = (row[\"cells\"] + 1) // 2 - (4 if wave[\"number\"] % 2 == 0 else 2) + 1",
             "        if threshold > 0 and (len(row[\"enemies\"]) >= threshold) == bool(wave[\"nextBlockedByCrowding\"]):",
+            "            held, limit_known = threshold, True",
+            "    # HotSprings_2 uses fifteen single-unit waves. Verify against the live",
+            "    # crowding flag so that modded arenas can still fall back to observation.",
+            "    if (wave and not wave.get(\"isLast\") and wave.get(\"total\") == 15 and row[\"cells\"] == 5",
+            "            and (row.get(\"progression\") or {}).get(\"location\") == \"HotSprings\"",
+            "            and \"nextBlockedByCrowding\" in wave):",
+            "        threshold = (row[\"cells\"] + 1) // 2",
+            "        if (len(row[\"enemies\"]) >= threshold) == bool(wave[\"nextBlockedByCrowding\"]):",
             "            held, limit_known = threshold, True"
           ]
         ],
@@ -1250,11 +1595,96 @@
           ]
         ],
         [
+          1084,
+          1,
+          [
+            [
+              [
+                1084,
+                0,
+                68
+              ],
+              "False)"
+            ]
+          ]
+        ],
+        [
           1482,
           0,
           [
             "    if state.sato_room:",
             "        return False  # Sato leaves the board between duels."
+          ]
+        ],
+        [
+          1568,
+          1,
+          [
+            [
+              [
+                1568,
+                0,
+                39
+              ],
+              " and not attacker.inanimate and not target.inanimate:"
+            ]
+          ]
+        ],
+        [
+          1790,
+          1,
+          [
+            [
+              "                doubled = ",
+              [
+                1790,
+                16,
+                6
+              ],
+              "corrupted and (",
+              [
+                1790,
+                55,
+                11
+              ],
+              " == \"KowaBoss\" and",
+              [
+                1790,
+                67,
+                19
+              ],
+              " == \"SmokeBomb\")"
+            ],
+            "                                               or (enemy.kind == \"ReiBoss\" and enemy.tile_to_play == \"Summon\"))",
+            "                effect = \"DoubleStrike\" if doubled else enemy.elite",
+            [
+              [
+                1790,
+                0,
+                89
+              ],
+              "ffect))"
+            ]
+          ]
+        ],
+        [
+          1809,
+          0,
+          [
+            "    for boss in state.enemies:",
+            "        if boss.kind == \"KowaBoss\" and state.hero.alive and len(state.enemies) < (boss.ai_wait_full or 3):",
+            "            if boss.ai_wait is not None:",
+            "                boss.ai_wait = max(0, boss.ai_wait - 1)",
+            "            if boss.ai_wait is None or boss.ai_wait == 0:",
+            [
+              "                ",
+              [
+                1819,
+                12,
+                24
+              ],
+              ""
+            ]
           ]
         ]
       ]
