@@ -1,5 +1,7 @@
 # 將軍，借過！ · Sidestep, Shogun!
 
+**作者與維護者**　李育安（Yu-An Li） · [@yuanli19960805](https://github.com/yuanli19960805) · [yuanli19960805@gmail.com](mailto:yuanli19960805@gmail.com)
+
 **你決定去哪裡、買什麼、拿哪把武器。戰鬥交給顯卡。**
 
 **v10.0.1 · Meikyō（明鏡）**　對戰巴魯時，AI 會避開與前方的敵方路障換位，以免被夾在首領和路障之間。已在內側時，仍可換位脫身。
