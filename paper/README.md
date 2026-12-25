@@ -6,7 +6,7 @@
 
 從 CPU 搜尋到 CUDA 平行求解的數學重構
 
-[李育安（Yu-An Li）](https://github.com/yuanli19960805) · [yuanli19960805@gmail.com](mailto:yuanli19960805@gmail.com) · 2026
+[李育安（Yu-An Li）](https://github.com/yuanli19960805) · [yuanli19960805@gmail.com](mailto:yuanli19960805@gmail.com) · 2026-12-25
 
 | 語言 · Language | 主文 · Paper | 數學附錄 · Mathematical supplement |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ python -B verify.py
 
 The script checks file hashes, recomputes the main tables, independently enumerates two-state policies and checks 358,656 state classifications. It uses archived measurements and does not rerun hardware timing trials. See `DATA.md` for the experimental design and `manuscript/BUILD.md` for typesetting instructions.
 
-**SHA-256** · `bd07b82ead08e17e8dccfea17a23c658a7d3c6a5d3a29dc6cd2dde11172195f4`
+**SHA-256** · `e2334b9e8c1e56ec709a93e68793be836f9ab871c252545d45f4ffa6d8b59e0a`
 
 ## 引用 · Citation
 
