@@ -15,7 +15,7 @@ RECEIPT = META + "/install.json"
 PLUGIN_FILES = {"BepInEx/plugins/" + f for f in PLUGINS}
 SOLVER_FILES = {"rules.py", "enemy_ai.py", "cuda_search.cu", "cuda_backend.py", "sidestep_worker.py"}
 ID = "sidestep-shogun/1"  # Receipt schema, kept stable for upgrades from 1.0.0.
-RELEASE = "9.0.0"
+RELEASE = "10.0.0"
 
 
 def allowed(name):

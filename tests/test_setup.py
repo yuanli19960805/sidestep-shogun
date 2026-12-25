@@ -122,7 +122,8 @@ class Package(unittest.TestCase):
     def test_adaptive_probe(self):
         self.assertEqual(probe.CUDA_VERSION, "CUDA " + deploy.RELEASE)
         self.assertEqual(probe.basic()["autoDepth"], 12)
-        stats = dict(hybrid={"enabled": True}, routeAttempts=317, targetTotal=800)
+        proof = dict(status="proven", verifiedExemplar=True, hitBound=0, worstPaid=1, rootMoves=4)
+        stats = dict(hybrid={"enabled": True}, routeAttempts=317, targetTotal=800, mirror=proof)
         meta = dict(evaluatorVersion=probe.CUDA_VERSION, backend="cuda", kernel="test",
                     searchDepth=12, depths={"12": [{}]}, runtime={"profile": "vanilla"}, forecasts=stats)
 
@@ -131,6 +132,11 @@ class Package(unittest.TestCase):
             return probe.validate(text, "test", 5000)
 
         self.assertEqual(validate(meta), meta)
+        for bad in (None, {}, dict(stop="deviceMemory"), dict(proof, verifiedExemplar=False),
+                    dict(proof, status="unknown"), dict(proof, hitBound=1),
+                    dict(proof, worstPaid=2), dict(proof, rootMoves=0)):
+            with self.subTest(mirror=bad), self.assertRaises(RuntimeError):
+                validate(dict(meta, forecasts=dict(stats, mirror=bad)))
         for updates in (dict(targetTotal=200), dict(targetTotal=5001), dict(routeAttempts=0), dict(hybrid=None)):
             with self.subTest(updates=updates), self.assertRaises(RuntimeError):
                 validate(dict(meta, forecasts=dict(stats, **updates)))
@@ -291,6 +297,20 @@ class Fixture(unittest.TestCase):
         deploy.remove(self.game)
         self.assertEqual(capture(self.game), before)
 
+    def test_upgrade_v9_receipt(self):
+        before = capture(self.game)
+        deploy.install(self.game, self.stage)
+        receipt = self.game / deploy.RECEIPT
+        record = json.loads(receipt.read_bytes())
+        record["release"] = "9.0.0"
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        put(self.stage, RUNTIME + "/solver/cuda_search.cu", b"new kernel")
+        deploy.install(self.game, self.stage)
+        self.assertEqual(json.loads(receipt.read_bytes())["release"], deploy.RELEASE)
+        self.assertEqual((self.game / RUNTIME / "solver/cuda_search.cu").read_bytes(), b"new kernel")
+        deploy.remove(self.game)
+        self.assertEqual(capture(self.game), before)
+
     def test_upgrade_unversioned_receipt(self):
         before = capture(self.game)
         old_image = RUNTIME + "/solver/cuda_search_sm80-111111111111.cubin"
@@ -306,7 +326,7 @@ class Fixture(unittest.TestCase):
         deploy.install(self.game, self.stage)
         self.assertFalse((self.game / old_image).exists())
         self.assertTrue((self.game / new_image).is_file())
-        self.assertEqual(json.loads(receipt.read_bytes())["release"], "9.0.0")
+        self.assertEqual(json.loads(receipt.read_bytes())["release"], deploy.RELEASE)
         deploy.remove(self.game)
         self.assertEqual(capture(self.game), before)
 

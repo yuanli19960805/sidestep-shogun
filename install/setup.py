@@ -82,7 +82,7 @@ def main(args=None):
     parser.add_argument("--replace-legacy", action="store_true")
     options = parser.parse_args(args)
     game = game_dir(options.game)
-    print(f"《將軍，借過！》  Sidestep, Shogun!  {deploy.RELEASE} Hyōshi", flush=True)
+    print(f"《將軍，借過！》  Sidestep, Shogun!  {deploy.RELEASE} Meikyō（明鏡）", flush=True)
     print(f"已辨識遊戲位置  {game}", flush=True)
     if options.mode in ("Install", "Remove"):
         with exclusive(game):

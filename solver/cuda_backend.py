@@ -23,7 +23,8 @@ class UnsupportedBoard(ValueError):
 DEPTH, CELLS, UNITS, TILES, RANGE, ARENA_EFFECTS, STACK = 24, 12, 13, 10, 24, 16, 3
 MAIN_LIMIT = 16
 STANDARD_DEPTH = 12
-EXTRA_SECONDS = 5.0
+GENERAL_PASSES = 8
+DANGER_BUDGET = 50000
 AUTO_BUDGETS = (5000,)
 ACTION_CAP = 2 * DEPTH
 FAST_DEPTH = 12
@@ -31,9 +32,14 @@ FAST_BUDGET = 800
 LEGACY_STANDARD_DEPTHS = (10, 16)
 MANUAL_BUDGET = 5000
 # Matches the compiled CUDA Output.plans capacity (LIMIT in cuda_search.cu).
-PLAN_CAPACITY = 5000
-VERSION = "CUDA 9.0.0"
-HASH_SIZE = 16384
+PLAN_CAPACITY = 50000
+VERSION = "CUDA 10.0.0"
+try:
+    from sidestep_worker import report_progress
+except ImportError:
+    def report_progress():
+        pass
+HASH_SIZE = 131072
 MAX_FIRST = 4 + TILES * (STACK + 1) + TILES * (TILES - 1) ** 2
 POTION_ARMS = 9
 DICE_OUTCOME_LIMIT = 1024
@@ -163,7 +169,8 @@ class RiskReport(C.Structure):
 class ExtraReport(C.Structure):
     _fields_ = integers("flags target rounds active attempts completed deepest next_due "
                         "improved exposed delayed elite cutoff checked partial certified stable settled "
-        "layouts reply_shield width pruned_lights draws draw_roots draw_warnings draw_trials draw_partial light_partial light_audited")
+        "layouts reply_shield width pruned_lights draws draw_roots draw_warnings draw_trials draw_partial light_partial light_audited "
+        "first_budget first_attempts batches bonus_unique bonus_adopted safety_rounds safety_edges safety_cuts")
 
 
 class HybridReport(C.Structure):
@@ -192,7 +199,7 @@ class Events(C.Structure):
                         "curse_picks shield_breaks revived hero_tile special_used attack_id blocked hits")
 
 
-MOVE = ("Wait", "MoveLeft", "MoveRight", "Flip", "PlayTile", "Attack", "FlipLeft", "FlipRight")
+MOVE = ("Wait", "MoveLeft", "MoveRight", "Flip", "PlayTile", "Attack", "FlipLeft", "FlipRight", "Unqueue")
 KIND = ("Hero", "Ashigaru", "YariMaster", "Guardian", "TwinTachi", "Archer", "Sniper", "Charger", "Strider",
         "Grappler", "ShadowDasher", "BlightCharger", "Shinobi", "Warden", "Summoner", "Barricade", "DaisukeBoss",
         "IwaoBoss", "ReiBoss", "Thorns", "CorruptedProgeny", "Shielder", "Kabukai", "Swapper", "ShogunSummoner",
@@ -243,6 +250,51 @@ def index_of(choices, value, label):
 def state_from_log(row):
     """Keep explicit enemy telegraphs distinct from guesses for older logs."""
     state = _read_state(row)
+    runtime = row.get("runtime")
+    state.weapons_expanded = ("weapons" in (runtime.get("features") or ())
+                              if isinstance(runtime, dict) else
+                              any(ATTACK_KIND.get(t.attack.name, 0) >= 50 for t in state.tiles))
+    state.profile_known = state.weapons_expanded or (isinstance(runtime, dict) and
+                          "features" in runtime and not runtime.get("incomplete", False))
+    state.dynamic_boost_active = row["hero"].get("dynamicBoostActive") is True
+    # Keep the originating object, even for two actors at a shared cell.
+    # The raw reader drops inactive actors, so associate only unique
+    # (cell, kind) observations. Prefer missing data over a wrong counter.
+    state.hero_guards = row["hero"]
+    state.enemy_guards = {}
+    for raw in row.get("enemies", ()):
+        key = (raw.get("cell"), raw.get("kind"))
+        state.enemy_guards[key] = raw if key not in state.enemy_guards else {}
+    # Preserve the physical queue, including two identical blades. The
+    # simplified Attack dataclass intentionally discards cooldown/tile effects.
+    slots = row["hero"].get("queueDeckIndices")
+    raw_queue = row["hero"].get("queue", ())
+    if "queueDeckIndices" in row["hero"]:
+        if (not isinstance(slots, list) or len(slots) != len(raw_queue) or
+                any(type(i) is not int or not 0 <= i < len(row["tiles"]) for i in slots) or
+                len(set(slots)) != len(slots) or
+                set(slots) != {i for i, t in enumerate(state.tiles) if t.in_queue} or
+                any(row["tiles"][i]["attack"] != q for i, q in zip(slots, raw_queue))):
+            raise UnsupportedBoard("inconsistent physical attack queue")
+        state.queue_tiles = [state.tiles[i] for i in slots]
+    elif len(raw_queue) > 1:
+        # Old logs lack slot IDs. Only replace the upstream order if we can
+        # match every queued attack to a complete serialized tile.
+        available = [i for i, t in enumerate(state.tiles[:len(row["tiles"])]) if t.in_queue]
+        matched = []
+        for q in raw_queue:
+            i = next((i for i in available if row["tiles"][i]["attack"] == q), None)
+            if i is None:
+                break
+            matched.append(state.tiles[i])
+            available.remove(i)
+        if len(matched) == len(raw_queue):
+            state.queue_tiles = matched
+    # Older loggers omitted baseValue. A queued blade's charge is temporary,
+    # and the generic crossbow fallback would reset a zero-damage blade to 3.
+    for raw, tile in zip(row["tiles"], state.tiles):
+        if tile.attack.name == "BladeOfPatience" and raw["attack"].get("baseValue") is None:
+            tile.base_value = 0 if tile.in_queue else tile.attack.value
     floor = iter(state.enemies)
     for raw in row["enemies"]:
         hovering = raw["kind"] == "CorruptedSoulBoss" and (raw.get("soul") or {}).get("up")
@@ -354,8 +406,31 @@ def encode(state, *, skills=None, coins=0, free_flip_used=False, retaliation=Non
                    ((i > 0 and a.kind.endswith("Boss")) << 6) | (a.corrupted << 7) |
                    ((a.elite == "Corrupted") << 8) | (a.up << 9) | ((a.elite == "Heavy") << 13))
         u.shield, u.curse, u.poison, u.ice = a.shield, a.curse, a.poison, a.ice
+        guard = (getattr(state,"enemy_guards",{}).get((a.cell,a.kind),{}) if i
+                 else getattr(state,"hero_guards",{}))
+        if guard.get("frostGuard") is True:
+            u.guard |= 2
+            u.shield = 0  # The Unity status icon belongs to the temporary guard.
+        if guard.get("tonfaGuard") is True:
+            u.guard |= 1
+            value = guard.get("tonfaDamage")
+            effect = guard.get("tonfaEffect")
+            if type(value) is int and value>=0 and effect in EFFECT:
+                u.counter = value
+                u.counter_effect = EFFECT.index(effect)
+            else:
+                # Missing mod metadata cannot certify a free kick.
+                u.flags |= 65536
+            src = guard.get("tonfaIndex")
+            if not i and type(src) is int and 0 <= src < len(state.tiles):
+                u.guard |= (src+1)<<2
         if player_wall:
             u.flags = (u.flags & ~2) | 16 | 2048  # INANIMATE | PLAYER_WALL
+        if getattr(state, "weapons_expanded", False):
+            if not i:
+                u.flags |= 16384  # WEAPONS_EXPANDED also applies to future spawns.
+            elif a.kind == "Barricade":
+                u.flags &= ~2
         u.first_turn = a.first_turn
         if i:
             u.action = index_of(MOVE, a.action, "intent")
@@ -381,12 +456,15 @@ def encode(state, *, skills=None, coins=0, free_flip_used=False, retaliation=Non
     for i, t in enumerate(state.tiles):
         base_value = t.base_value
         if base_value is None:
-            base_value = 0 if t.attack.name == "Chakram" else 3
+            base_value = 0 if t.attack.name in ("Chakram", "BladeOfPatience") else 3
             if ATTACK_KIND.get(t.attack.name, 0) >= 50:
                 base_value = t.attack.value
-        board.tiles[i] = Tile(shot(t.attack), t.charge, t.cooldown, t.free_play, base_value)
+        free = 2 if t.free_play and t.attack.name == "BladeOfPatience" else int(t.free_play)
+        board.tiles[i] = Tile(shot(t.attack), t.charge, t.cooldown, free, base_value)
         if t.attack.name in ("SmokeBomb","BackSmokeBomb"):
             board.smoke_mask |= 1 << i
+    if not getattr(state, "profile_known", False) and any(a.kind in ("SatoBoss", "Kabukai") for a in enemies):
+        board.units[0].flags |= 32768  # Snapshot predates runtime detection.
     if len(state.queue_tiles) > STACK:
         raise UnsupportedBoard("hero queue is too long")
     indices = {id(t): i for i, t in enumerate(state.tiles)}
@@ -400,6 +478,11 @@ def encode(state, *, skills=None, coins=0, free_flip_used=False, retaliation=Non
     board.swap_charge, board.swap_cooldown, board.two_way = state.swap_charge, state.swap_cooldown, state.two_way_swap
     # The enabled flag is independent of charge. -1 disables even Signature Move,
     # while keeping the hero's normal movement and Monk's ordinary kick available.
+    # The selectable Naruto swap-toss uses the native two-way skill gate.
+    # The original Chain Master has a direction-independent toss.
+    if (state.special == "SwapTossSpecialMove" and str(state.hero.kind) in ("1704002", "Naruto")
+            and not state.two_way_swap):
+        board.two_way = 2
     if not state.special_enabled or state.special == "NoSpecialMove":
         board.two_way = -1
     dash = state.hero.kind == "Shadow" or (
@@ -428,6 +511,11 @@ def encode(state, *, skills=None, coins=0, free_flip_used=False, retaliation=Non
             raise UnsupportedBoard("arena effect extends beyond the supported grid")
         hazard = board.hazards[i]
         hazard.damage, hazard.heals_boss, hazard.count = h["damage"], h.get("heals_boss", True), len(groups)
+        hazard.effect = index_of(EFFECT, h.get("effect") or "None", "hazard effect")
+        arrows = h.get("arrows", 0)
+        if type(arrows) is not int or not 0 <= arrows <= 9 or (arrows and (hazard.heals_boss or any(groups))):
+            raise UnsupportedBoard("invalid delayed arrow volley")
+        hazard.arrows = arrows
         for j, cells in enumerate(groups):
             hazard.groups[j] = sum((cell + 1) << (4 * offset) for offset, cell in enumerate(cells))
     board.lights = -1 if state.lit_cells is None else sum(1 << c for c in set(state.lit_cells))
@@ -472,9 +560,18 @@ def encode(state, *, skills=None, coins=0, free_flip_used=False, retaliation=Non
     data.last_sato_tile = (last_sato_tile if type(last_sato_tile) is int and
                            -1 <= last_sato_tile < len(state.tiles) and
                            sum(e.kind == "SatoBoss" for e in enemies) == 1 else -2)
-    data.curse_swap = "CursingMove" in skills
+    data.curse_swap = int("CursingMove" in skills)
+    # The logger preserves SkillsManager.Skills order. A status granted
+    # before Damaging Move must be present on this strike, not re-applied.
+    if data.swap_damage and "DamagingMove" in skills:
+        before = tuple(skills)[:tuple(skills).index("DamagingMove")]
+        if "CursingMove" in before:
+            data.curse_swap = 2
+        if data.swap_poison and "MamushiMove" in before:
+            data.swap_poison = 2
     data.free_flip = "TwoFacedDancer" in skills
     board.free_flip_used = data.free_flip and free_flip_used
+    board.boosted = int(bool(data.dynamic) and getattr(state, "dynamic_boost_active", False))
     data.overflow_guard = "OverflowGuard" in skills
     data.central = skills.get("CentralDominion", 0)
     data.chilling_blood = "ChillingBlood" in skills
@@ -644,6 +741,12 @@ class CombatHistory:
         hero = row["hero"]
         free_flip = (action == "Flip" and turn == source_turn and hero.get("freeFlipUsed")
                      and hero.get("facing") != source_facing)
+        if action == "PlayTile" and turn == source_turn and plan.length > 1:
+            i = plan.actions[0].a
+            if 0 <= i < len(row.get("tiles", ())):
+                tile = row["tiles"][i]
+                if "AttackQueue" in tile["where"] and tile["attack"].get("tileEffect") == "FreePlay":
+                    return plan.remaining(1)
         if (turn == source_turn + 1 or free_flip) and hero.get("action") in expected and plan.length > 1:
             return plan.remaining(1)
         return None
@@ -689,7 +792,8 @@ class CudaSearch:
                   "choose_dice", "inspect_step", "layout", "v8_begin", "v8_openings", "v8_pack",
                   "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_schedule",
                   "v8_focus", "v8_choose", "v8_end", "risk_begin", "risk_expand",
-                     "risk_refill", "risk_keep", "risk_merge", "risk_advance", "risk_finish", "extra_probe", "extra_start", "extra_publish"):
+                     "risk_refill", "risk_keep", "risk_merge", "risk_advance", "risk_finish", "extra_probe", "extra_start", "extra_publish",
+                     "breadth_begin", "breadth_finish", "breadth_publish", *MIRROR_FUNCTIONS):
             f = P()
             check(bind(drv, "cuModuleGetFunction", C.POINTER(P), P, C.c_char_p)(C.byref(f), self.module, n.encode()), n)
             self.functions[n] = f
@@ -827,60 +931,69 @@ class CudaSearch:
                   "capture recommendation")
 
     def _extra_time(self, report):
-        # GPU determines eligibility, selects all moves and commits the winning
-        # plan. The host enforces a wall-clock budget between small batches.
-        if not report.extra.flags or EXTRA_SECONDS <= 0:
+        # All choices, deduplication and cost comparisons stay on device. The
+        # host submits bounded jobs and polls completion, never scores plans.
+        if report.budget < AUTO_BUDGETS[0]:
             return 0.0, False
         q, pool, work, result, history = self._auto
-        timer = time.perf_counter
-        start = timer()
-        deadline = start + EXTRA_SECONDS
+        start = time.perf_counter()
         probe = ExtraReport()
         ptr = D(result.value + SearchReport.extra.offset)
 
         def poll():
-            check(self.download(C.byref(probe), ptr, C.sizeof(probe)), "check extra GPU pass")
+            check(self.download(C.byref(probe), ptr, C.sizeof(probe)), "check frontier")
 
-        # No host scoring or host rollout. Each batch launches only enough
-        # work for at most two layers; check available time again before more.
-        layer_seconds = 0.012
-        last_round = 0.0
-        time_limited = False
-        for index in range(1, 33):
-            now = timer()
-            if deadline - now < max(0.075, last_round * 1.07):
-                time_limited = True
-                break
+        def run_pass(index):
             self.call("extra_start", 128, 128, q, work, result, I(index))
-            begin = now
-            level = 0
-            while level < ACTION_CAP:
-                budget = deadline - timer()
-                if budget < max(0.045, 1.6 * layer_seconds + 0.02):
-                    time_limited = True
-                    break
-                batch = 2 if budget > 4 * layer_seconds + 0.08 and level < ACTION_CAP - 1 else 1
-                before = timer()
-                for step_no in range(level, level + batch):
-                    self.call("risk_expand", 4096, 64, q, pool, work, result, I(step_no))
-                    self.call("risk_refill", 128, 128, work, result, I(step_no))
-                    self.call("risk_keep", 4096, 64, q, work, I(step_no))
-                    self.call("risk_merge", 4096, 64, q, work, result, I(step_no))
-                    self.call("risk_advance", 128, 128, q, work, result, I(step_no))
-                poll()
-                layer_seconds = max(0.85 * layer_seconds, (timer() - before) / batch)
-                level += batch
-                if not probe.active:
-                    break
+            for level in range(ACTION_CAP):
+                self.call("risk_expand", 4096, 64, q, pool, work, result, I(level))
+                self.call("risk_refill", 128, 128, work, result, I(level))
+                self.call("risk_keep", 4096, 64, q, work, I(level))
+                self.call("risk_merge", 4096, 64, q, work, result, I(level))
+                self.call("risk_advance", 128, 128, q, work, result, I(level))
+                if level % 2:
+                    poll()
+                    if not probe.active:
+                        break
             self.call("extra_publish", 1, 1, q, pool, work, result, history, I(0))
             poll()
-            last_round = timer() - begin
-            if probe.certified or probe.settled or probe.partial or (probe.deepest < 3 and not probe.active):
+            report_progress()
+
+        if report.extra.flags:
+            # Retain the ordinary minimum-loss fallback. The zero-injury
+            # frontier is additional, never a replacement for that search.
+            for index in range(1, GENERAL_PASSES + 1):
+                run_pass(index)
+                if probe.certified or probe.settled or probe.partial or (probe.deepest < 3 and not probe.active):
+                    break
+            if report.extra.flags & (1 | 2 | 4 | 128) and not probe.certified:
+                run_pass(33)
+            self.call("extra_publish", 1, 1, q, pool, work, result, history, I(1))
+            check(self.download(C.byref(report), result, C.sizeof(report)), "read extended decision")
+
+        # The first result is already valid. Finish only the unspent portion
+        # of the requested total. A chance group is admitted only if complete.
+        lanes = AUTO_BUDGETS[0]
+        for _ in range(40):
+            if report.attempts >= report.budget:
                 break
-        self.call("extra_publish", 1, 1, q, pool, work, result, history, I(1))
-        check(self.download(C.byref(report), result, C.sizeof(report)), "read extended decision")
-        elapsed = timer() - start
-        return elapsed, time_limited or elapsed >= EXTRA_SECONDS
+            before = report.attempts
+            self.call("breadth_begin", 1, 1, q, work, result)
+            self.call("v8_seed", lanes, 64, q, pool, work, result)
+            for level in range(2):
+                self.call("v8_layer", lanes, 64, q, pool, work, result, I(level))
+            self.call("v8_reserve", 1, 1, work, result)
+            self.call("v8_outcomes", lanes, 64, q, pool, work, result)
+            self.call("v8_reduce", 1, 1, work, result)
+            self.call("breadth_finish", 1, 1, work, result)
+            check(self.download(C.byref(report), result, C.sizeof(report)), "read breadth counters")
+            report_progress()
+            if report.attempts <= before:
+                break  # No possible continuation. Do not manufacture attempts.
+        if report.extra.batches:
+            self.call("breadth_publish", 1, 1, q, pool, work, result, history)
+            check(self.download(C.byref(report), result, C.sizeof(report)), "read joint decision")
+        return time.perf_counter() - start, False
 
     def _search_auto(self, inp, fast, require_progress, prior, keep_plans, snapshot):
         check(self.current(self.context), "cuCtxSetCurrent")
@@ -899,7 +1012,7 @@ class CudaSearch:
         if snapshot is not None and type(snapshot.get("turn")) is int and type(snapshot.get("seq")) is int:
             req.seq, req.turn = snapshot["seq"], snapshot["turn"]
             room = (snapshot.get("room"), snapshot.get("progression"), (snapshot.get("wave") or {}).get("number"),
-                    snapshot["hero"].get("kind"), bool(fast), snapshot.get("runtime"))
+                    snapshot["hero"].get("kind"), bool(fast), snapshot.get("runtime"), snapshot.get("combatEpoch", 0))
             req.room = int.from_bytes(hashlib.blake2s(json.dumps(room, sort_keys=True).encode(), digest_size=4).digest(),
                                       "little", signed=True)
             action = snapshot["hero"].get("action")
@@ -926,14 +1039,18 @@ class CudaSearch:
             scale = max(0.65, min(1.25, report.hybrid.tier_ms / max(1.0, main_ms)))
             self._speed = max(65, min(125, round(self._speed * (0.8 + 0.2 * scale))))
         extra_elapsed, time_limited = self._extra_time(report)
+        mirror = None
+        if not fast:
+            mirror = mirror_check(self, report, snapshot)
         if not report.count or not report.staged or not (report.best.length or report.best.potion):
             raise CudaUnavailable("GPU found no complete playable candidate on this board")
-        if (not 0 < report.attempts <= report.budget <= req.budget or report.count > report.attempts or
+        if (not 0 < report.attempts <= report.budget <= (DANGER_BUDGET if report.extra.flags and not fast else req.budget) or report.count > report.attempts or
                 report.attempts != report.primary + report.siblings + report.review + report.extension + report.dice_trials):
             raise CudaUnavailable("inconsistent device route budget")
         if keep_plans:
             report = Output()
             check(self.download(C.byref(report), result, C.sizeof(report)), "read diagnostic plans")
+        report.mirror = mirror
         report.extra_seconds = extra_elapsed
         report.main_ms = main_ms
         report.time_limited = time_limited
@@ -1063,7 +1180,7 @@ def get_search():
 
 def move_label(state, code):
     name = MOVE[code.kind]
-    if name == "PlayTile":
+    if name in ("PlayTile", "Unqueue"):
         return f"{name} {state.tiles[code.a].attack.name}"
     if name == "Attack":
         return name + " " + " > ".join(state.tiles[i].attack.name for i in (code.a, code.b, code.c) if i >= 0)
@@ -1168,7 +1285,7 @@ def auto_metrics(result):
                (128,"replyBeyondCutoff"), (256,"nobunagaReply")) if x.flags & bit]
     return {
         "hybrid": {
-            "tier": h.tier, "routeLimit": h.requested, "mainTurns": h.nominal,
+            "tier": h.tier, "routeLimit": result.budget, "mainTurns": h.nominal,
             "extensionTurns": MAIN_LIMIT, "dangerTurnLimit": DEPTH,
             "mainMs": round(getattr(result, "main_ms", 0.0), 2), "targetMs": h.tier_ms,
             "feedbackPercent": h.time_scale, "idleTurns": h.idle, "delayRemaining": h.remaining,
@@ -1190,7 +1307,7 @@ def auto_metrics(result):
             "baseEdgesByTurn": [h.short_edges, h.mid_edges, h.long_edges],
             "dangerEdges": h.scout_edges, "scope": "frontier visits including repeated danger passes"},
         "extraSearch": {"reasons": reasons, "seconds": round(getattr(result,"extra_seconds",0.0),4),
-            "budgetSeconds": EXTRA_SECONDS, "timeLimited": bool(x.partial or getattr(result,"time_limited",False)),
+            "budgetSeconds": None, "timeLimited": bool(x.partial or getattr(result,"time_limited",False)),
             "partialPasses": x.partial, "cutoffReplyRisk": x.cutoff, "passes": x.rounds,
             "width": x.width, "lightLayouts": x.layouts, "cutoffShieldCost": x.reply_shield,
             "unsafeLightContinuations": x.pruned_lights,
@@ -1203,7 +1320,11 @@ def auto_metrics(result):
             "targetTurns": x.target, "actionLayers": x.deepest, "transitions": x.attempts,
             "rechecked": x.checked, "finished": x.completed, "productiveByTurn": x.next_due,
             "elites": x.elite, "lateProgress": bool(x.delayed), "adopted": bool(x.improved),
-            "safeContinuationFound": bool(x.certified), "stableUntilSpawn": bool(x.settled)},
+            "safeContinuationFound": bool(x.certified), "stableUntilSpawn": bool(x.settled),
+            "injuryFreePasses": x.safety_rounds, "injuryFreeEdges": x.safety_edges,
+            "injuryFreeCuts": x.safety_cuts, "baselineAttempts": x.first_attempts,
+            "supplementalBatches": x.batches, "supplementalUnique": x.bonus_unique,
+            "supplementalAdopted": bool(x.bonus_adopted)},
         "targetTotal": result.budget, "routeAttempts": result.attempts, "budgetUnused": result.budget - result.attempts,
         "stageBudgetsFlexible":True, "firstCostUnit":"through first turn including free prefixes",
         "budgetUnit": "route including matching scenarios and rechecks",
@@ -1324,6 +1445,8 @@ def answer(row):
                   "potionArms": [POTION[i] or "NoPotion" for i in range(POTION_ARMS) if result.potions_covered & (1 << i)]}
         if result.staged:
             counts.update(auto_metrics(result))
+            if getattr(result, "mirror", None):
+                counts["mirror"] = result.mirror
         label = f"Auto D{horizons[depth]}" if automatic else f"F{depth}"
         summaries.extend((f"  {label} " + (" -> ".join(labels) if labels else f"use {POTION[best.potion]}"),
                           f"  Immediate HP loss up to {best.lost}. Re-read after D6. Shield cost unknown." if reroll_only else
@@ -1396,12 +1519,253 @@ def write_plan(lines, depth, state, best):
         lines.append(f"BEST {depth} {action} {code.a if action == 'PlayTile' else -1} {best.score} {' -> '.join(labels)}")
         if action == "Attack":
             lines.append(f"ORDER {depth} {','.join(str(i) for i in (code.a, code.b, code.c) if i >= 0)}")
+        if action == "Unqueue":
+            lines.append(f"REPLACE {depth} {code.a}")
         if action == "PlayTile" and code.b >= 0:
             lines.append(f"REPLACE {depth} {code.b}")
     if best.potion:
         reason = "all checked rerolls improve immediate safety; recheck observed intentions" if best.potion == DICE else (
             "chosen by the CUDA planner")
         if best.potion == DICE and best.length:
-            reason = "free a slot for a visible pickup; enemy intentions stay unchanged"
+            reason = "use D6 and require a fresh observation before the next command"
         lines.append(f"POTION {POTION[best.potion]} {reason}")
     return labels
+
+# Mirror orchestration. The host sizes memory, dispatches batches and reads
+# counters. Game transitions, full-state comparison, AND/OR ranking, replay
+# and the only command substitution all execute in the CUDA kernels.
+MIRROR_FUNCTIONS = tuple("mirror_layout mirror_init mirror_select mirror_reserve mirror_emit mirror_probe mirror_offsets mirror_expand mirror_link mirror_match mirror_number mirror_store mirror_reset mirror_backup mirror_escape mirror_read mirror_zero mirror_focus mirror_publish".split())
+
+class MirrorLevel(C.Structure):
+    _fields_ = integers("states expanded moves paid outcomes merged close injury limits opaque boundaries wins shields deaths lost revives openMoves chance unweighted")
+
+class MirrorStats(C.Structure):
+    _fields_ = integers("nodes edges arcs pending start end pick offset size extra flags maxNodes maxEdges limit capabilities changed frozen waves target rootMoves pn dn result worstTurns commands shields uses safe first adopted checked skips selected split sample maxDepth failedAt freeLoops focus pickDepth shortest noMore proofTurn changedPolicy proofRounds cost pc switchReason") + [("layer", MirrorLevel * (DEPTH+1))]
+
+
+def mirror_alloc(device):
+    old = getattr(device, "_mirror", None)
+    if old is not None:
+        return old
+    shape = (D * 8)()
+    probe=device.buffer(C.sizeof(shape))
+    try:
+        device.call("mirror_layout",1,1,probe)
+        check(device.download(C.byref(shape),probe,C.sizeof(shape)), "read policy layout")
+    finally:
+        device.free(probe)
+    if shape[1]!=C.sizeof(MirrorStats) or shape[2]!=C.sizeof(Board) or shape[7]!=C.sizeof(MirrorLevel):
+        raise CudaUnavailable("CUDA policy layout mismatch")
+    for cap in (shape[3], 24576, 12288, 4096, 1024):
+        try:
+            storage = device.buffer(shape[0]+cap*shape[2])
+        except (CudaUnavailable, MemoryError) as e:
+            if isinstance(e,CudaUnavailable) and "cuMemAlloc" not in str(e):
+                raise
+            continue
+        device._mirror=(storage,cap,shape[4],shape[5],shape[6])
+        if hasattr(device,"_allocated"):
+            device._allocated.append(storage)
+        return device._mirror
+    device._mirror=False
+    return False
+
+def mirror_report(r, reason, elapsed, steps, guide, mode):
+    levels=[]
+    complete=0
+    for k,layer in enumerate(r.layer):
+        if not layer.states:
+            break
+        row={name:int(getattr(layer, name)) for name,_ in MirrorLevel._fields_}
+        row["paidBefore"]=k
+        row["unexpanded"]=row["states"]-row["expanded"]
+        row["complete"]=bool(k<r.limit and row["openMoves"]==0 and row["unexpanded"]==0 and
+                             row["moves"]==row["close"])
+        if row["complete"] and k==complete:
+            complete+=1
+        levels.append(row)
+    solved=r.result==3 and r.checked==1
+    obs=r.result==2 and r.checked==1
+    fail=r.result<0 and not r.dn
+    status="proven" if solved else ("disprovenInScope" if fail else "unknown")
+    sums=lambda key:sum(z[key] for z in levels)
+    return dict(status=status, objective=("zero-hit finite win" if not r.cost else "finish within hit bound"),
+                hitBound=r.cost,worstHpLost=r.skips if solved or obs else None,
+                worstHits=r.target if solved or obs else None,firstHarmBy=(min(DEPTH+1,r.shortest) if r.cost and (solved or obs) and r.target else None),
+                model="encoded observable battle",
+                throughObservation=obs,verifiedExemplar=r.checked==1,
+                policyFirstApplied=bool(r.adopted),choiceReason=r.switchReason,
+                proofNumber=r.pn,disproofNumber=r.dn,
+                worstPaid=r.worstTurns if solved or obs else None,
+                worstCommands=r.commands if solved or obs else None,
+                worstShields=r.shields if solved or obs else None,
+                worstUses=r.uses if solved or obs else None,
+                forcedByPaid=r.failedAt if fail and r.failedAt else None,
+                untilPaid=r.limit,rootMoves=r.rootMoves,
+                fullPaid=complete,states=r.nodes,moves=r.edges,closedOutcomes=sums("outcomes"),
+                merged=sums("merged"),freeMerges=r.freeLoops,injuredLeaves=sums("injury"),
+                unknownActions=sums("opaque"),openMoveOrOutcome=sums("openMoves"),
+                unexpanded=sums("unexpanded"),capacityFlags=r.flags,
+                nodeBudget=r.maxNodes,edgeBudget=r.maxEdges,passes=steps,proofPasses=guide,
+                backupSweeps=r.proofRounds,mode=mode,stop=reason,
+                seconds=round(elapsed,5),layers=levels)
+
+def mirror_check(device, report, snapshot, hit_limit=0):
+    start=time.perf_counter()
+    runtime=(snapshot or {}).get("runtime") or {}
+    if runtime.get("incomplete") or runtime.get("other"):
+        return dict(status="unknown",stop="unverifiedModProfile",policyFirstApplied=False)
+    mem=mirror_alloc(device)
+    if not mem:
+        return dict(status="unknown",stop="deviceMemory",policyFirstApplied=False)
+    graph,maximum,maxedges,batch,front=mem
+    q,_,_,output,history=device._auto
+    call=device.call
+    r=MirrorStats()
+    def sync():
+        check(device.download(C.byref(r),graph,C.sizeof(r)),"read policy progress")
+        report_progress()
+    row=snapshot or {}
+    skills={v.get("name") for v in row.get("skills",()) if isinstance(v,dict)}
+    caps=int(row.get("sidestepUnqueue")==1) | (2*("ComboDeal" in skills)) | (4*("ComboBoon" in skills))
+    b=report.best
+    urgent=bool(hit_limit or report.extra.flags or b.lost or b.hits or not b.alive or b.revived or b.urgent)
+    depth=DEPTH if urgent else STANDARD_DEPTH
+    full=6 if urgent else 4
+    cap=min(maximum,49152 if urgent else 12288)
+    edges=min(maxedges,327680 if urgent else 73728)
+    opts=getattr(device,"_mirror_test",None) or {}
+    depth=max(1,min(DEPTH,opts.get("depth",depth)))
+    cap=max(1,min(maximum,opts.get("nodes",cap)))
+    edges=max(1,min(maxedges,opts.get("edges",edges)))
+    full=min(depth+1,opts.get("breadth",full))
+    call("mirror_init",65536,128,q,graph,I(cap),I(edges),I(depth),I(caps | (hit_limit<<8)))
+    sync()
+    steps=guide=0
+    def wave(d,focus=0):
+        nonlocal steps
+        call("mirror_select",r.nodes,64,q,graph,I(d),I(focus))
+        call("mirror_reserve",1,1,graph)
+        sync()
+        if r.start==r.end:
+            return False
+        call("mirror_emit",r.pending,64,q,graph)
+        steps+=1
+        end = r.end
+        k = r.start
+        chunk = batch
+        while k < end:
+            n=min(chunk,end-k)
+            args=I(k),I(n)
+            call("mirror_probe",n,64,q,graph,*args)
+            call("mirror_offsets",1,1,graph,*args)
+            sync()
+            if r.extra < 0:
+                if n==1:
+                    raise CudaUnavailable("invalid chance allocation")
+                chunk=max(1,n//2)
+                continue
+            call("mirror_expand",n,64,q,graph,*args)
+            call("mirror_link",n,64,graph,*args)
+            call("mirror_match",n,64,graph,I(n))
+            call("mirror_number",1,1,graph,I(n))
+            call("mirror_store",n,64,graph,I(n))
+            k+=n
+        sync()
+        return True
+
+    def solve():
+        call("mirror_reset",r.nodes,128,graph)
+        call("mirror_escape",r.nodes,128,graph,I(-1))
+        parity=0
+        done=False
+        for j in range(0,64,4):
+            for _ in range(4):
+                call("mirror_zero",1,1,graph)
+                call("mirror_backup",r.nodes,64,graph,I(parity))
+                parity=1-parity
+                call("mirror_escape",r.nodes,128,graph,I(parity))
+            sync()
+            if not (r.changed or r.changedPolicy):
+                done=True
+                break
+        call("mirror_read",1,1,graph,I(parity),I(done))
+        sync()
+
+    def resource_stop():
+        return (r.flags&1 or r.nodes>=cap or r.edges>=edges or r.arcs>=393216)
+
+    def conclude():
+        if r.result==3:
+            return "allRevealsWon"
+        if r.result<0:
+            return "allActionsRefuted"
+        if r.result==2 and (not urgent or not (b.lost or b.hits or b.revived) or r.shields==0):
+            return "observationReached"
+        if resource_stop():
+            return "resourceBudget"
+        return None
+
+    reason=None
+    last_solved=-1
+    for d in range(depth+1):
+        if d>=full and not opts.get("complete") and (r.nodes>cap//3 or r.edges>edges//3):
+            break
+        while r.layer[d].expanded<r.layer[d].states and not resource_stop():
+            if not wave(d):
+                break
+        leaf=d==depth or not r.layer[d+1].states
+        if d+1>=full or leaf or resource_stop():
+            if leaf or resource_stop() or d+1==full or d%3==2:
+                solve()
+                last_solved=steps
+                reason=conclude()
+            if reason and (not opts.get("complete") or resource_stop()):
+                break
+            if leaf:
+                reason=reason or ("turnLimit" if d==depth else "openLeaves")
+                break
+    if last_solved!=steps:
+        solve()
+        reason=conclude()
+    # Reopen the least expensive outstanding obligations first. When a
+    # preferred arm needs a future real observation resume the full wave.
+    epoch=0
+    while not reason and not resource_stop():
+        guide+=1
+        progressed=False
+        for widen in (0,2,100000000):
+            epoch+=1
+            for z in range(min(52,r.maxDepth+9)):
+                call("mirror_focus",r.nodes,64,graph,I(epoch),I(z),I(widen))
+            if wave(-1,epoch):
+                progressed=True
+                break
+        if not progressed:
+            d=next((k for k,x in enumerate(r.layer) if x.expanded<x.states),None)
+            if d is None or not wave(d):
+                reason="openLeaves"
+                break
+        solve()
+        reason=conclude()
+    call("mirror_publish",1,1,q,graph,output,history)
+    sync()
+    if r.adopted:
+        check(device.download(C.byref(report),output,C.sizeof(report)),"read verified policy")
+    if r.checked<0:
+        reason="witnessRejected"
+    result=mirror_report(r,reason or "resourceBudget",time.perf_counter()-start,steps,guide,
+                         "boundedLoss" if hit_limit else ("danger" if urgent else "standard"))
+    # The primary certificate remains immutable. Only after disproof try
+    # increasing nonlethal loss bounds. A failed budget is not an optimum.
+    if not hit_limit and result["status"]=="disprovenInScope" and (not opts or opts.get("bounded")):
+        passes=[]
+        ceiling=min(4,max(1,b.hits if b.alive and not b.revived else 4))
+        for bound in range(1,ceiling+1):
+            other=mirror_check(device, report, snapshot,bound)
+            passes.append(other)
+            if other.get("status")!="disprovenInScope":
+                break
+        result["boundedLoss"]=passes
+        result["totalSeconds"]=round(time.perf_counter()-start,5)
+    return result

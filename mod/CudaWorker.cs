@@ -62,7 +62,7 @@ internal static class CudaWorker
         worker = null;
     }
 
-    internal static string Exchange(string folder, string board, Func<bool> cancelled)
+    internal static string Exchange(string folder, string board, Func<bool> cancelled, bool standardAutoplay = false)
     {
         lock (Gate)
         {
@@ -77,13 +77,16 @@ internal static class CudaWorker
                 Process current = worker;
                 object timeoutGate = new object();
                 bool done = false;
+                // Idle guard, independent of cancellation. Only a negotiated
+                // F9 progress marker starts another interval.
+                int timeoutMs = standardAutoplay ? 120000 : 60000;
                 Stopwatch clock = Stopwatch.StartNew();
                 using (var watchdog = new Timer(delegate(object _)
                 {
                     lock (timeoutGate)
                     {
                         // Never wait for this process on Unity's main thread.
-                        if (!done && (cancelled() || clock.ElapsedMilliseconds >= 60000))
+                        if (!done && (cancelled() || clock.ElapsedMilliseconds >= timeoutMs))
                         {
                             Stop(current);
                             done = true;
@@ -100,7 +103,19 @@ internal static class CudaWorker
                         input.Write(BitConverter.GetBytes(raw.Length), 0, 4);
                         input.Write(raw, 0, raw.Length);
                         input.Flush();
-                        int length = BitConverter.ToInt32(ReadExact(output, 4), 0);
+                        int length;
+                        while (true)
+                        {
+                            length = BitConverter.ToInt32(ReadExact(output, 4), 0);
+                            if (length != -1 || !standardAutoplay) break;
+                            lock (timeoutGate)
+                            {
+                                if (done || cancelled()) throw new OperationCanceledException();
+                                if (clock.ElapsedMilliseconds >= timeoutMs)
+                                    throw new TimeoutException("The local solver stopped reporting progress.");
+                                clock.Restart();
+                            }
+                        }
                         string answer = Encoding.UTF8.GetString(ReadExact(output, length));
                         if (!answer.StartsWith("ERROR ", StringComparison.Ordinal) &&
                             (!answer.StartsWith("VERSION CUDA ", StringComparison.Ordinal) ||
@@ -109,6 +124,8 @@ internal static class CudaWorker
                         lock (timeoutGate)
                         {
                             if (done || cancelled()) throw new OperationCanceledException();
+                            if (clock.ElapsedMilliseconds >= timeoutMs)
+                                throw new TimeoutException("The local solver reply timed out.");
                             done = true;
                         }
                         return answer;

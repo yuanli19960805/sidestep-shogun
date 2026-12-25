@@ -1,6 +1,5 @@
-// From the repository root, run clang++ -std=c++14 -I solver tests/Frontier.cpp -o frontier_test
-// Then run frontier_test. Only single-threaded kernels and device helpers are
-// exercised here. No CUDA runtime, game data, saved states or test fixtures.
+// CPU only. Use the solver directory from the assembled source tree.
+// clang++ -std=c++14 -I solver tests/Frontier.cpp -o frontier_test
 #define __device__
 #define __global__
 #define __noinline__
@@ -10,7 +9,7 @@
 #define __ffs __builtin_ffs
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
-template<class T> static void atomicAdd(T* p,T n) { *p+=n; }
+template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
 template<class T> static void atomicMin(T* p,T n) { if (*p>n) *p=n; }
 template<class T> static void atomicMax(T* p,T n) { if (*p<n) *p=n; }
 template<class T> static T atomicExch(T* p,T n) { T old=*p; *p=n; return old; }
@@ -248,29 +247,33 @@ static int deadlines() {
     out.plans[0]=candidate(1,1); out.count=1;
     respect_window(out);
     CHECK(out.best.root==0 && solved_unhurt(out.best));
-    // Turn 23 permits one more setup turn. At 24, the next paid action
-    // must make progress if a supported, nonfatal option exists.
-    window(23,2); out.count=1; respect_window(out);
+    // With 22 idle turns, two more paid actions remain. At 23, prefer
+    // progress on the next action when doing so costs no extra health.
+    window(22,2); out.count=1; respect_window(out);
     CHECK(out.best.root==0 && out.hybrid.stalled_guard==0);
+    window(23,2); out.count=1; respect_window(out);
+    CHECK(out.best.root==1 && out.hybrid.stalled_guard==3);
     window(24,2); out.count=1; respect_window(out);
     CHECK(out.best.root==1 && out.hybrid.stalled_guard==3);
     window(23,0); out.count=1; out.plans[0].hits=out.plans[0].lost=1;
     respect_window(out);
     CHECK(out.best.root==0);
-    window(23,0); out.count=1; out.plans[0]=candidate(1,2);
+    window(22,0); out.count=1; out.plans[0]=candidate(1,2);
     respect_window(out);
     CHECK(out.best.root==1 && out.hybrid.stalled_guard==2);
-    // A later scout cannot erase the deadline with a cheaper slow line.
+    // A later scout cannot erase the deadline at equal cost, but avoiding
+    // a hit has priority over an earlier opening.
     work.stalled=DEPTH; work.due=1;
     ExtraReport x={}; x.flags=X_REPEAT;
     Plan prompt=candidate(1,1), slow=candidate(2,3);
-    prompt.hits=prompt.lost=1;
     CHECK(!should_replace(work,x,slow,prompt));
+    prompt.hits=prompt.lost=1;
+    CHECK(should_replace(work,x,slow,prompt));
     slow.complete=slow.clear=1;
     CHECK(should_replace(work,x,slow,prompt));
     window(24,0); out.count=1; out.best.split=1;
     respect_window(out);
-    CHECK(out.best.root==0 && out.hybrid.stalled_guard==0);
+    CHECK(out.best.root==0 && out.hybrid.stalled_guard==4);
     return 0;
 }
 int main() {

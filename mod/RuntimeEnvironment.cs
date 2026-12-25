@@ -28,6 +28,21 @@ public partial class StateLoggerPlugin
             "elite", "heroes", "weapons", "mechanics", "undo", "naruto"
         };
         internal static string Snapshot = "{\"profile\":\"unknown\"}";
+        internal static Assembly WeaponsAssembly;
+
+        private static Assembly ActiveAssembly(object mod)
+        {
+            try
+            {
+                Assembly dll = Read(mod, "Assembly") as Assembly ?? Read(mod, "assembly") as Assembly;
+                if (dll != null) return dll;
+                // Some UMM versions only expose the module through these hooks.
+                Delegate hook = Read(mod, "OnUnload") as Delegate ?? Read(mod, "OnUpdate") as Delegate
+                    ?? Read(mod, "OnToggle") as Delegate;
+                return hook == null ? null : hook.Method.Module.Assembly;
+            }
+            catch { return null; }
+        }
 
         static RuntimeEnvironment()
         {
@@ -76,6 +91,7 @@ public partial class StateLoggerPlugin
         private static string Detect()
         {
             bool uncertain = false;
+            Assembly weapons = null;
             int knownMask = 0, unknown = 0, enabled = 0;
             foreach (var plugin in Chainloader.PluginInfos)
             {
@@ -103,6 +119,7 @@ public partial class StateLoggerPlugin
                         if (object.Equals(Read(mod, "ErrorOnLoading"), true)) { uncertain = true; continue; }
                         if (!(bool)active) continue;
                         string id = Read(Read(mod, "Info"), "Id") as string;
+                        if (id == "ShogunShowdownWeaponsExpanded") weapons = ActiveAssembly(mod);
                         int match = Array.IndexOf(Known, id);
                         if (match < 0) unknown++;
                         else knownMask |= 1 << match;
@@ -111,6 +128,7 @@ public partial class StateLoggerPlugin
                 }
             }
 
+            WeaponsAssembly = weapons;
             string profile = enabled != 0 ? "modded" : uncertain ? "unknown" : "vanilla";
             StringBuilder json = new StringBuilder("{\"profile\":\"").Append(profile)
                 .Append("\",\"active\":").Append(enabled).Append(",\"other\":").Append(unknown)
@@ -141,7 +159,7 @@ public partial class StateLoggerPlugin
                 if (!closed && now < nextScan && observed == current) return;
                 value = Detect();
             }
-            catch { value = "{\"profile\":\"unknown\",\"incomplete\":true}"; }
+            catch { WeaponsAssembly = null; value = "{\"profile\":\"unknown\",\"incomplete\":true}"; }
             nextScan = now + 2f;
             observed = current;
             if (value == Snapshot) return;

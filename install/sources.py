@@ -112,7 +112,7 @@ def compose(cache, workspace):
         target = workspace / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(render(raw, recipe))
-    for name in ("mod/ContinuousPlay.cs", "mod/CudaWorker.cs", "mod/RuntimeEnvironment.cs",
+    for name in ("mod/ContinuousPlay.cs", "mod/CudaWorker.cs", "mod/PendingHazards.cs", "mod/RuntimeEnvironment.cs",
                  "mod/SolverProcessJob.cs", "solver/cuda_backend.py", "solver/cuda_search.cu",
                  "solver/sidestep_worker.py"):
         shutil.copyfile(REPO / name, workspace / name)

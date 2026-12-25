@@ -56,7 +56,7 @@ def recommend(cb, rows):
             engine._speed = initial_speed
         plans.clear()
         with patch.object(engine, "search", observe):
-            response = cb.answer(dict(row, autoDepth=cb.STANDARD_DEPTH, autoMode="normal"))
+            response = cb.answer(dict(row, autoDepth=cb.STANDARD_DEPTH, autoMode="normal", sidestepUnqueue=1))
         if response.startswith("ERROR") or len(plans) != 1:
             answers.append(None)
             continue
@@ -81,6 +81,8 @@ def consequence(cb, row, action):
     if (not action or len(action) != 4 or not 0 <= action[0] <= 5 or
             any(i < -1 or i >= len(row["tiles"]) for i in action[1:]) or
             (action[0] in (4, 5) and action[1] < 0)):
+        return None
+    if action[0] == 4 and row["tiles"][action[1]].get("attack", {}).get("tileEffect") == "FreePlay":
         return None
     state = cb.state_from_log(row)
     for enemy in state.enemies:

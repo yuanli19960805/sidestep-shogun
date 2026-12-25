@@ -15,7 +15,7 @@ public partial class StateLoggerPlugin
     private static readonly string StartFastRequest = Path.Combine(ControlDirectory, "start-cuda-fast.request");
     private static readonly string LegacyStartRequest = Path.Combine(ControlDirectory, "start.request");
     private static readonly string StopRequest = Path.Combine(ControlDirectory, "stop-cuda.request");
-    private bool f9Held, clearingRequests;
+    private bool f9Held, clearingRequests, quitting;
     private static bool nativeUnavailable;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -93,6 +93,7 @@ public partial class StateLoggerPlugin
     // False also suppresses result dispatch and manual actions for this update.
     private bool ReadContinuousPlayControls()
     {
+        if (quitting) return false;
         float now = Time.realtimeSinceStartup;
         Keyboard keyboard = Keyboard.current;
         bool pressed = PressedF9(keyboard);
@@ -104,15 +105,11 @@ public partial class StateLoggerPlugin
         {
             // A mod toggle can change combat rules without changing the board.
             // Discard pending, completed and cached answers, preserving F9 mode.
-            if (solver.Busy || pendingDepth != 0 || analysis != null)
-            {
-                solver.Cancel();
-                pendingDepth = 0;
-                analysisMode = AutoplayMode.Off;
-                analysis = null;
-            }
+            if (solver.Busy || pendingDepth != 0 || analysis != null) InvalidateAnalysis();
             return false;
         }
+        if (analysisMode != AutoplayMode.Off && solver.Busy &&
+            (Time.timeScale == 0f || WhyHeroCannotAct() != null)) InvalidateAnalysis();
         if (pressed && Application.isFocused && keyboard != null && !keyboard.ctrlKey.isPressed &&
             !keyboard.altKey.isPressed && !keyboard.shiftKey.isPressed)
         {
@@ -141,6 +138,20 @@ public partial class StateLoggerPlugin
         return true;
     }
 
+    private void InvalidateAnalysis()
+    {
+        solver.Cancel();
+        pendingDepth = 0;
+        analysisMode = AutoplayMode.Off;
+        analysis = null;
+    }
+
+    private void OnApplicationQuit()
+    {
+        quitting = true;
+        SetAutoplayMode(AutoplayMode.Off);
+    }
+
     private void SetAutoplayMode(AutoplayMode mode)
     {
         bool changed = autoplayMode != mode;
@@ -154,19 +165,16 @@ public partial class StateLoggerPlugin
         {
             Application.runInBackground = previousRunInBackground;
         }
-        solver.Cancel();
+        InvalidateAnalysis();
         queuedTileTurn = null;
-        analysisMode = AutoplayMode.Off;
         pendingGroundPotion = null;
         groundPotionDeadline = 0f;
         nextAutomaticAction = 0f;
         autoplayMode = mode;
-        pendingDepth = 0;
-        analysis = null;
         if (!changed) return;
         string status = mode == AutoplayMode.Off ? "paused" :
             (mode == AutoplayMode.Fast ? "ON (fast launcher, depth " + FastDepth + ", up to 800 routes, CUDA)" :
-                "ON (F9 adaptive CUDA, up to 5000 main routes, 24-turn danger search)");
+                "ON (F9 CUDA, target of about 5,000 route attempts normally or 50,000 total in danger, up to 24 turns)");
         Logger.LogInfo("Continuous AI " + status + ". F9 toggles combat automation.");
     }
 

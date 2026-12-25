@@ -2,11 +2,28 @@
 import json
 import struct
 import sys
+import threading
+import time
 from pathlib import Path
 
 LIMIT = 4 * 1024 * 1024
+_PROGRESS = struct.pack("<i", -1)
+_PROGRESS_INTERVAL = 5.0
+_request = threading.local()
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
+
+
+def report_progress():
+    """Called synchronously after completed search batches, never by a timer."""
+    writer = getattr(_request, "writer", None)
+    if writer is None:
+        return
+    now = time.monotonic()
+    if now >= _request.next_update:
+        writer.write(_PROGRESS)
+        writer.flush()
+        _request.next_update = now + _PROGRESS_INTERVAL
 
 
 def read_all(reader, size):
@@ -34,7 +51,15 @@ def exchange(reader, writer, compute):
             raise ValueError("Incomplete board")
         try:
             row = json.loads(raw)
-            text = compute(row)
+            protocol = row.pop("sidestepHeartbeat", None) if isinstance(row, dict) else None
+            if (type(protocol) is int and protocol == 1 and row.get("autoDepth") == 12
+                    and row.get("autoMode", "standard") == "standard"):
+                _request.writer = writer
+                _request.next_update = time.monotonic() + _PROGRESS_INTERVAL
+            try:
+                text = compute(row)
+            finally:
+                _request.writer = None
         except Exception as exc:
             reason = " ".join(str(exc).splitlines())[:500]
             text = f"ERROR Local CUDA worker: {reason}\nREPORT\nPaused."
@@ -59,4 +84,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # A lazily imported solver must see the same request-local progress writer.
+    sys.modules["sidestep_worker"] = sys.modules[__name__]
     main()

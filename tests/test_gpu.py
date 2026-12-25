@@ -209,6 +209,46 @@ class Device(unittest.TestCase):
         row.update(seq=2, runtime=dict(profile="modded", active=1, features=["elite"]))
         self.assertIn('"profile":"modded"', solver.answer(row))
 
+    def test_mirror_respects_unknown_mod_and_capacity(self):
+        row = basic()
+        _, stats = auto(row)
+        proof = stats["mirror"]
+        self.assertEqual((proof["status"], proof["worstPaid"]), ("proven", 1))
+        self.assertTrue(proof["verifiedExemplar"])
+        row["runtime"] = dict(profile="modded", active=1, other=1, features=[])
+        _, stats = auto(row)
+        self.assertEqual(stats["mirror"]["status"], "unknown")
+        self.assertFalse(stats["mirror"]["policyFirstApplied"])
+        self.assertEqual(stats["mirror"]["stop"], "unverifiedModProfile")
+        device = solver.get_search()
+        old = getattr(device, "_mirror_test", None)
+        try:
+            device._mirror_test = dict(nodes=1, edges=1)
+            _, stats = auto(basic())
+            self.assertEqual(stats["mirror"]["status"], "unknown")
+            self.assertFalse(stats["mirror"]["policyFirstApplied"])
+        finally:
+            device._mirror_test = old
+
+    def test_patience_charges_on_paid_turns(self):
+        for effect, paid in (("None", 4), ("FreePlay", 3)):
+            with self.subTest(effect=effect):
+                row = basic()
+                row.update(cells=7, wave=None)
+                row["hero"].update(cell=3, facing="Left", queue=[], hp=5, maxHp=5)
+                row["hero"]["special"]["enabled"] = False
+                row["enemies"][0].update(kind="TwinTachi", cell=2, facing="Right", hp=2, maxHp=2,
+                                         memory=dict(firstTurn=False))
+                tile = row["tiles"][0]
+                tile.update(where="HandTileContainer")
+                tile["attack"].update(name="BladeOfPatience", value=0, baseValue=0,
+                                      cooldown=6, tileEffect=effect)
+                best, stats = auto(row)
+                self.assertEqual(best["line"][0], "PlayTile BladeOfPatience")
+                self.assertEqual(best["hpLost"], 0)
+                self.assertEqual(stats["mirror"]["status"], "proven")
+                self.assertEqual(stats["mirror"]["worstPaid"], paid)
+
     def test_manual_depths(self):
         row = basic()
         del row["autoDepth"]
