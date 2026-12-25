@@ -7,7 +7,7 @@ This community project targets the Windows x64 Steam release of *Shogun Showdown
 ## Play
 
 1. Launch the game once through Steam, then close it.
-2. Download **sidestep-shogun-v10.0.0.zip** from **Releases** on the project page and extract it to a writable folder.
+2. Download **sidestep-shogun-v10.0.1.zip** from **Releases** on the project page and extract it to a writable folder.
 3. Run `Check.cmd` for a read-only game check, then `Install.cmd` for a local build, a real GPU smoke test and installation. The first run needs internet access. Drag the game folder onto the CMD file if detection fails or finds multiple copies.
 4. Open the game through Steam or `Start.cmd`. Press **F9** once for automatic combat, again to pause. **F1–F4** request a single action at the corresponding depth. **F8** writes an analysis without acting.
 
@@ -15,7 +15,11 @@ The solver waits for you at every route choice, even a single exit. Shops, rewar
 
 ## Search and limits
 
-Version 10.0.0, **Meikyō**, prioritizes survival and a damage-free fight. It will use the last consumable if that secures a clean finish. When damage appears unavoidable, it compares hit count, gross health loss, shield breaks, consumable cost and time. Healing does not erase a hit.
+Version 10.0.1, **Meikyō**, prioritizes survival and a damage-free fight. It will use the last consumable if that secures a clean finish. When damage appears unavoidable, it compares hit count, gross health loss, shield breaks, consumable cost and time. Healing does not erase a hit.
+
+In the Baru fight, the solver skips swaps that would trade places with an enemy barricade toward the boss. This includes character swaps, the swap tile and Smoke Bomb. It still allows outward swaps and attacks against the barricade.
+
+For otherwise equal finishes on the same turn, the solver prefers fewer commands, then fewer weapon loads. Drinking a potion, flipping for free and loading a free tile each count as a command. This tie-break cannot override survival or damage prevention.
 
 The usual budget is **5,000 route attempts over 12 paid turns**. Predicted hits, broken shields or a stalled fight can raise that to **50,000 attempts in total** and extend the horizon to 24 turns. Retries and random outcomes count toward the budget. A terminal board may need fewer attempts. Danger searches can take longer than five seconds. Press **F9** again to cancel. Deliberate stalling is tracked across decisions. Free actions do not advance the turn counter.
 
@@ -33,7 +37,7 @@ The runtime recognizes enabled BepInEx and Unity Mod Manager entries. It disting
 
 ## Manage
 
-Close the game before updating or running `Uninstall.cmd`. A compatible BepInEx 5 installation is reused. Existing conflicting files cause a stop. If you have verified the two older solver plug-ins and want to replace them with local backups, run this in the extracted folder.
+To upgrade from v10.0.0, close the game and run the new `Install.cmd`. Close the game before running `Uninstall.cmd`. A compatible BepInEx 5 installation is reused. Existing conflicting files cause a stop. If you have verified the two older solver plug-ins and want to replace them with local backups, run this in the extracted folder.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -Mode Install -ReplaceLegacy

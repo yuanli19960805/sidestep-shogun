@@ -149,8 +149,79 @@ static int cycles() {
     backup(); CHECK(g.r.result==3 && !g.r.pn);
     return 0;
 }
+static int baru_wall() {
+    for (int dir=-1;dir<=1;dir+=2) {
+        Input p=duel(SWAP,dir);
+        Board& b=p.board;
+        Unit& h=b.units[0];
+        Unit& wall=b.units[1];
+        h.cell=dir==1 ? 4 : 2;
+        wall.cell=h.cell+dir;
+        wall.kind=WALL; wall.flags=INANIMATE; wall.count=0; wall.action=WAIT;
+        enemy(b,3*dir,10);
+        Unit& boss=b.units[2];
+        boss.kind=BARU; boss.flags=BOSS;
+        CHECK(!can_step(b,dir) && can_step(b,-dir));
+        // An old plan or a tile could otherwise bypass move generation.
+        Board copy=b;
+        Events ev={};
+        CHECK(!move_hero(p,copy,dir,ev) && copy.invalid);
+        for(int n=0;n<2;++n) {
+            p.defs[1].kind=n ? SMOKE : TILE_SWAP;
+            copy=b; ev={};
+            fire_one(p,copy,0,{1,0,-1,PLAIN},false,ev);
+            CHECK(copy.invalid && copy.units[0].cell==h.cell);
+        }
+        // Attacking the wall is still possible.
+        p.defs[1].kind=DIRECT;
+        copy=b; ev={};
+        fire_one(p,copy,0,{1,1,-1,PLAIN},false,ev);
+        CHECK(!copy.invalid && copy.units[1].hp<wall.hp);
+        boss.kind=WARDEN; CHECK(can_step(b,dir)); boss.kind=BARU;
+        boss.hp=0; CHECK(can_step(b,dir)); boss.hp=10;
+        wall.flags|=PLAYER_WALL; CHECK(can_step(b,dir)); wall.flags=INANIMATE;
+        wall.kind=CHARGER; CHECK(can_step(b,dir)); wall.kind=WALL;
+        b.special=SHOVE; CHECK(can_step(b,dir)); b.special=SWAP;
+        int former=h.cell; h.cell=wall.cell; wall.cell=former; h.facing=-dir;
+        CHECK(can_step(b,-dir));
+        ev={}; CHECK(move_hero(p,b,-dir,ev) && !b.invalid && h.cell==former);
+    }
+    return 0;
+}
+
+static int effort_ties() {
+    Plan a={},b={};
+    a.complete=b.complete=a.clear=b.clear=a.alive=b.alive=1;
+    a.turns=b.turns=2; a.length=b.length=2;
+    a.actions[0].kind=LOAD; b.actions[0].kind=WAIT;
+    a.actions[1].kind=b.actions[1].kind=FIRE;
+    a.score=5000; b.score=0;
+    CHECK(compare_plan(b,a,false)>0 && compare_plan(a,b,false)<0);
+    b.actions[2].kind=FLIP; b.length=3;
+    CHECK(compare_plan(a,b,false)>0);
+    a.lost=a.hits=1; CHECK(compare_plan(b,a,false)>0);
+    a.lost=a.hits=0; a.shield_breaks=1; CHECK(compare_plan(b,a,false)>0);
+    a.shield_breaks=0; b.uses=1; CHECK(command_count(b)==4);
+    a.actions[1].kind=LOAD;
+    CHECK(equip_count(a)==2 && equip_count(b)==0);
+    // Policy backups use command counts including each free action.
+    MValue u={},v={};
+    u.type=v.type=3; u.length=v.length=2; u.equips=1;
+    CHECK(m_prefer(v,u) && !m_prefer(u,v));
+    v.length=3; CHECK(m_prefer(u,v));
+    u.shields=1; CHECK(m_prefer(v,u));
+    g.edge[0]={}; g.edge[0].count=1; g.arc[0]={}; g.arc[0].dst=M_WON;
+    g.edge[0].move.kind=LOAD;
+    MValue load=m_and(g,0,0);
+    CHECK(load.length==1 && !load.turns && load.equips==1);
+    g.edge[0].move.kind=M_DRINK;
+    MValue drink=m_and(g,0,0);
+    CHECK(drink.length==1 && !drink.turns && !drink.equips && drink.uses==1);
+    return 0;
+}
+
 int main() {
-    if(techniques() || outcomes() || cycles()) return 1;
-    printf("Mirror tests passed (seven techniques in both directions, outcomes and cycles)\n");
+    if(techniques() || outcomes() || cycles() || baru_wall() || effort_ties()) return 1;
+    printf("Mirror tests passed (techniques, outcomes, cycles, Baru and effort ties)\n");
     return 0;
 }

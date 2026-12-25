@@ -144,6 +144,16 @@ __device__ bool friendly_object(const Unit& u) { return u.kind == THORNS || (u.f
 __device__ bool protected_wall(const Board& b, const Unit& u) {
     return (u.flags & PLAYER_WALL) || (u.kind == WALL && (b.units[0].flags & WEAPONS_EXPANDED));
 }
+// Local play preference: never trade places with Baru's barricade toward
+// the boss. Retreating through the same barricade is still allowed.
+__device__ bool into_baru_wall(const Board& b, int i) {
+    if (i<=0 || b.units[i].kind!=WALL || (b.units[i].flags & PLAYER_WALL)) return false;
+    int wall=b.units[i].cell;
+    for (int j=1;j<b.count;++j)
+        if (b.units[j].kind==BARU && on_board(b.units[j]) &&
+            (wall-b.units[0].cell)*(b.units[j].cell-wall)>0) return true;
+    return false;
+}
 __device__ bool tank(const Board& b, int i) {
     if (b.units[i].kind != SWAPPER && b.units[i].kind != SHOGUN_SUMMONER) return false;
     for (int j = 1; j < b.count; ++j) if (b.units[j].hp > 0 && (b.units[j].flags & BOSS)) return true;
@@ -800,6 +810,7 @@ __device__ void fire_one(const Input& p, Board& b, int who, Shot shot, bool mono
             b.units[target].cell = start + dir;
             push(p, b, who, target, dir, e);
         } else {
+            if (!who && into_baru_wall(b,target)) { b.invalid=1; return; }
             actor.cell = start + dir;
             b.units[target].cell = start;
         }
@@ -1214,6 +1225,7 @@ __device__ void fire_one(const Input& p, Board& b, int who, Shot shot, bool mono
         }
         if (a.kind == SMOKE && n) {
             n = movable(b, hits[0]) ? 1 : 0;
+            if (!who && n && into_baru_wall(b,hits[0])) { b.invalid=1; return; }
             if (n) { actor.cell = b.units[hits[0]].cell; b.units[hits[0]].cell = start; }
         }
     }
@@ -1322,6 +1334,7 @@ __device__ bool can_step(const Board& b, int dir) {
     if (!inside(b, cell)) return false;
     int near = at(b, cell);
     if (near < 0) return true;
+    if (b.special==SWAP && into_baru_wall(b,near)) return false;
     if (b.two_way < 0 || b.special == NO_SPECIAL || b.swap_charge != b.swap_cooldown) return false;
     // Chain Master's Swap Toss has its own geometry check and works in either direction.
     if (b.special==SWAP_TOSS && b.two_way==2 && dir!=h.facing) return false;
@@ -1404,6 +1417,7 @@ __device__ bool move_hero(const Input& p, Board& b, int dir, Events& e, bool mon
     Unit& h = b.units[0];
     int start = h.cell, near = at(b, start + dir);
     if (near < 0) { h.cell = b.shadow ? run(b, start, dir) : start + dir; return false; }
+    if (b.special==SWAP && into_baru_wall(b,near)) { b.invalid=1; return false; }
     b.swap_charge = 0;
     e.special_used = 1;
     if (b.special == SHARP_TURN || b.special == ONI_LEAP) {
@@ -2918,6 +2932,18 @@ __device__ int compare_chance(const Plan& a,const Plan& b) {
     if (!d) d=(b.mass?b.lost_mass:b.lost)*m-(a.mass?a.lost_mass:a.lost)*n;
     return (d>0)-(d<0);
 }
+// A potion occupies a command of its own even when packed ahead of a move.
+// Free loads and flips use a command, not a paid turn. Count each LOAD once.
+__device__ int command_count(const Plan& p) { return p.length+p.uses; }
+__device__ int equip_count(const Plan& p) {
+    int equips=0;
+    for(int i=0;i<p.length;++i) equips+=(p.actions[i].kind==LOAD);
+    return equips;
+}
+__device__ int command_tie(const Plan& a,const Plan& b) {
+    int d=command_count(b)-command_count(a);
+    return d ? d : equip_count(b)-equip_count(a);
+}
 __device__ int compare_plan(const Plan& a, const Plan& b, bool progress) {
     if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a)?1:-1;
     int robust=compare_replies(a,b);
@@ -2962,6 +2988,13 @@ __device__ int compare_plan(const Plan& a, const Plan& b, bool progress) {
         a.turns==b.turns && a.potion_healing==b.potion_healing && !!a.potion!=!!b.potion)
         return !!a.potion-!!b.potion;
     if (!a.complete && a.pickup_at!=b.pickup_at) return b.pickup_at-a.pickup_at;
+    // Only compare effort early for equal completed outcomes, never reward
+    // a truncated route for ending before a dangerous turn.
+    if (a.clear && a.alive && !a.urgent && !b.urgent &&
+        a.boundary==b.boundary && a.model_unknown==b.model_unknown) {
+        int d=command_tie(a,b);
+        if (d) return d;
+    }
     if (a.clear && a.readiness != b.readiness) return a.readiness - b.readiness;
     if (a.first_progress != b.first_progress) return b.first_progress - a.first_progress;
     int crossed_a=a.boundary && (a.model_unknown&(1|16|128));
@@ -2972,7 +3005,8 @@ __device__ int compare_plan(const Plan& a, const Plan& b, bool progress) {
     if (a.continued != b.continued && !progress) return a.continued - b.continued;
     if (a.progress != b.progress) return a.progress - b.progress;
     if (a.score != b.score) return a.score - b.score;
-    if (a.length != b.length) return b.length - a.length;
+    int effort=command_tie(a,b);
+    if (effort) return effort;
     return b.root - a.root;
 }
 __device__ bool better(const Plan& a, const Plan& b, bool, bool require_progress) {
@@ -5711,6 +5745,8 @@ __device__ bool supplemental_better(const Plan& a,const Plan& b,const Output& o)
     if (a.hits<b.hits || a.lost<b.lost || a.shield_breaks<b.shield_breaks) return true;
     if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a);
     if (a.complete && b.complete && a.turns<b.turns) return true;
+    if (a.complete && b.complete && a.turns==b.turns && command_tie(a,b)>0 &&
+        compare_plan(a,b,o.repeated)>0) return true;
     if (a.clear && b.clear && a.boundary && b.boundary && a.turns<b.turns &&
         a.uses-a.trade<=b.uses-b.trade) return true;
     return false;
@@ -6056,7 +6092,7 @@ struct MStats {
 };
 struct MValue {
     int pn, dn, type, safe, turns, shields, uses, length, action, arc, first, fail;
-    int hits, lost, firstHarm;
+    int hits, lost, firstHarm, equips;
 };
 struct MNode {
     int depth, head, count, tag, next, generation, priority, hits, lost;
@@ -6418,6 +6454,7 @@ __device__ bool m_prefer(const MValue& a,const MValue& b) {
     if(a.firstHarm!=b.firstHarm) return a.firstHarm>b.firstHarm;
     if(a.uses!=b.uses) return a.uses<b.uses;
     if(a.length!=b.length) return a.length<b.length;
+    if(a.equips!=b.equips) return a.equips<b.equips;
     if(a.first!=b.first) return a.first<b.first;
     return a.action<b.action;
 }
@@ -6441,12 +6478,14 @@ __device__ MValue m_and(const MGraph& g,int idx,int parity) {
         v.turns+=e.paid;
         v.uses+=(e.move.kind==M_DRINK);
         v.length=lo(10000,1+v.length);
+        v.equips=lo(10000,v.equips+(e.move.kind==LOAD));
         v.first=a.impact || a.dst==M_WON ? e.paid : lo(DEPTH+1,e.paid+v.first);
         v.safe+=a.dst==M_LOST ? 0:e.paid;
         if(!j || m_prefer(worst,v)) { worst=v; u.arc=k; }
         u.type=lo(u.type,v.type);
         u.turns=hi(u.turns,v.turns); u.safe=lo(u.safe,v.safe);
         u.length=hi(u.length,v.length); u.uses=hi(u.uses,v.uses);
+        u.equips=hi(u.equips,v.equips);
         u.hits=hi(u.hits,v.hits);u.lost=hi(u.lost,v.lost);u.firstHarm=lo(u.firstHarm,v.firstHarm);
         u.first=hi(u.first,v.first);
         u.shields=hi(u.shields,v.shields);
@@ -6464,7 +6503,7 @@ __device__ bool m_change(const MValue& a,const MValue& b) {
     if (a.type<0 && b.type<0) return a.fail!=b.fail;
     return a.type!=b.type || a.turns!=b.turns || a.safe!=b.safe ||
            a.hits!=b.hits || a.lost!=b.lost || a.firstHarm!=b.firstHarm ||
-           a.shields!=b.shields || a.length!=b.length || a.uses!=b.uses ||
+           a.shields!=b.shields || a.length!=b.length || a.uses!=b.uses || a.equips!=b.equips ||
            a.first!=b.first || a.action!=b.action || a.arc!=b.arc ||
            (!a.pn)!=(!b.pn) || (!a.dn)!=(!b.dn) || a.fail!=b.fail;
 }
@@ -6667,7 +6706,8 @@ __device__ int m_promote(const Output& o,const MValue& v,const Plan& a) {
     if(b.uses!=v.uses && b.turns==v.turns) return b.uses>v.uses?4:0;
     if(b.turns!=v.turns) return b.turns>v.turns?5:0;
     if(b.split && b.reply_partial) return 6;
-    if(v.type==3 && b.length>v.length) return 7;
+    if(v.type==3 && command_count(b)>v.length) return 7;
+    if(v.type==3 && command_count(b)==v.length && equip_count(b)>v.equips) return 15;
     return 0;
 }
 extern "C" __global__ void mirror_publish(const Request* q,MGraph* g,Output* o,Journal* h) {

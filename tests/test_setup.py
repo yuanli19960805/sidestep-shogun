@@ -298,11 +298,17 @@ class Fixture(unittest.TestCase):
         self.assertEqual(capture(self.game), before)
 
     def test_upgrade_v9_receipt(self):
+        self.check_upgrade_from("9.0.0")
+
+    def test_upgrade_v10_receipt(self):
+        self.check_upgrade_from("10.0.0")
+
+    def check_upgrade_from(self, previous):
         before = capture(self.game)
         deploy.install(self.game, self.stage)
         receipt = self.game / deploy.RECEIPT
         record = json.loads(receipt.read_bytes())
-        record["release"] = "9.0.0"
+        record["release"] = previous
         receipt.write_text(json.dumps(record), encoding="utf-8")
         put(self.stage, RUNTIME + "/solver/cuda_search.cu", b"new kernel")
         deploy.install(self.game, self.stage)

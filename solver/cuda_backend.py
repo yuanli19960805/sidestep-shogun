@@ -33,7 +33,7 @@ LEGACY_STANDARD_DEPTHS = (10, 16)
 MANUAL_BUDGET = 5000
 # Matches the compiled CUDA Output.plans capacity (LIMIT in cuda_search.cu).
 PLAN_CAPACITY = 50000
-VERSION = "CUDA 10.0.0"
+VERSION = "CUDA 10.0.1"
 try:
     from sidestep_worker import report_progress
 except ImportError:
