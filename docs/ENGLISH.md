@@ -6,6 +6,10 @@
 
 This community project targets the Windows x64 Steam release of *Shogun Showdown*. It needs an NVIDIA GPU and driver compatible with CUDA 12, Windows PowerShell 5.1 and the 64-bit .NET Framework C# compiler. The installer downloads its own embedded Python and NVRTC compiler. No training weights, Python setup, global CUDA Toolkit installation or cloud solver are required.
 
+**[Research paper](../paper/)** · *GPU-Accelerated Conditional Planning for Damage-Free Combat in Stochastic Turn-Based Games*
+
+[Paper (PDF)](../paper/sidestep-shogun-paper-en.pdf) · [Mathematical supplement (PDF)](../paper/sidestep-shogun-math-supplement-en.pdf) · [Data and verification](../paper/) · [繁體中文](../paper/sidestep-shogun-paper-zh-TW.pdf)
+
 ## Play
 
 1. Launch the game once through Steam, then close it.

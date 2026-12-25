@@ -10,6 +10,12 @@
 
 [快速安裝](#快速安裝) · [操作](#操作) · [搜尋方式](#搜尋方式) · [技術與測試](docs/DEVELOPMENT.md) · [English](docs/ENGLISH.md)
 
+**[研究論文 · Research paper](paper/)**　基於 GPU 加速的隨機回合制遊戲無傷戰鬥條件規劃
+
+*GPU-Accelerated Conditional Planning for Damage-Free Combat in Stochastic Turn-Based Games*
+
+[繁中主文](paper/sidestep-shogun-paper-zh-TW.pdf) · [English paper](paper/sidestep-shogun-paper-en.pdf) · [繁中數學附錄](paper/sidestep-shogun-math-supplement-zh-TW.pdf) · [Mathematical supplement](paper/sidestep-shogun-math-supplement-en.pdf) · [實驗資料與重算方式](paper/)
+
 ## 快速安裝
 
 需要 Steam 的 Windows x64 版《將軍對決》、可使用 CUDA 12 的 NVIDIA 顯卡及驅動程式、Windows PowerShell 5.1 和 .NET Framework 4.x 的 C# 編譯器。首次安裝需要網路。安裝器會取得獨立的 Python 與 NVIDIA NVRTC，不必自行設定 Python、CUDA Toolkit 或環境變數。沒有 CPU 戰鬥求解器。
