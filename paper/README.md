@@ -45,7 +45,7 @@ python -B verify.py
 
 The script checks file hashes, recomputes the main tables, independently enumerates two-state policies and checks 358,656 state classifications. It uses archived measurements and does not rerun hardware timing trials. See `DATA.md` for the experimental design and `manuscript/BUILD.md` for typesetting instructions.
 
-**SHA-256** · `b7b5644e58ef8d18530506c802af46c46640c7725ce05d2f2cbc0210239ee131`
+**SHA-256** · `bd07b82ead08e17e8dccfea17a23c658a7d3c6a5d3a29dc6cd2dde11172195f4`
 
 ## 引用 · Citation
 
