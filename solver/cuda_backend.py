@@ -8,6 +8,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from enemy_ai import TILES as ENEMY_TILES, make_attack
 from rules import Attack, RETIRED_ENEMY, state_from_log as _read_state, unmodeled_content
@@ -104,7 +105,7 @@ class DrawPool(C.Structure):
 class Input(C.Structure):
     _fields_ = [("board", Board), ("defs", AttackDef * 96), ("standard", I * len(STANDARD)), ("kinds", I * 96)] + integers(
         "sniper close backstab mono dynamic friendly collision swap_damage swap_poison reactive triple recharge kobushi "
-        "chilling_combo curse_combo curse_swap free_flip overflow_guard central chilling_blood iron_skin karma mindfulness mechanical_fixes last_sato_tile pool_count intent_pools") + [("pools", DrawPool*8), ("duel",Duel)]
+        "chilling_combo curse_combo curse_swap free_flip overflow_guard central chilling_blood iron_skin karma mindfulness mechanical_fixes last_sato_tile pool_count intent_pools") + [("pools", DrawPool*8), ("duel",Duel), ("reserve_items", I)]
 
 
 class MoveCode(C.Structure):
@@ -1022,6 +1023,7 @@ class CudaSearch:
         self._init_auto()
         req = DeviceRequest()
         req.data = inp
+        req.data.reserve_items = 1
         req.depth = STANDARD_DEPTH
         req.budget = self.route_unit
         req.adaptive = int(snapshot is not None)
@@ -1095,11 +1097,13 @@ class CudaSearch:
         if (not 0 < report.attempts <= report.budget == req.budget == self.route_unit or report.count > report.attempts or
                 report.attempts != report.primary + report.siblings + report.review + report.extension + report.dice_trials):
             raise CudaUnavailable("inconsistent device route budget")
+        permit = getattr(report, "_item_permit", None)
         if keep_plans:
             report = self.output_type()
             check(self.download(C.byref(report), result, C.sizeof(report)), "read diagnostic plans")
-        guard_decision(report)
+        report._item_permit = permit
         report.mirror = mirror
+        guard_decision(report, snapshot)
         report.extra_seconds = extra_elapsed
         report.main_ms = main_ms
         report.extra_timing = timing
@@ -1119,12 +1123,11 @@ class CudaSearch:
         breadth = min(opening, cap * 3 // 5) if report.siblings else opening
         budgets = [breadth, opening - breadth, cap - opening - reserve, reserve]
         spent = [report.primary, report.siblings + report.dice_trials, report.review, report.extension]
-        report.stages = [{"name": name, "target": target, "evaluated": used, "allowPotions": True}
+        report.stages = [{"name": name, "target": target, "evaluated": used, "allowPotions": False}
                          for name, target, used in zip(("breadth", "chance", "review", "extension"), budgets, spent)]
         if proof:
             report.stages = [dict(name="shortFinish", target=report.budget, evaluated=1, allowPotions=False)]
             report.hardware["mode"] = "shortFinish"
-        report.review_potions = bool(inp.board.potions) and not proof
         return report
 
     def inspect(self, state, move, *, potion=0, scenario=0, simulation_seed=0, **skills):
@@ -1168,18 +1171,16 @@ def uncertainty(bits):
                                    (16,"bossTransition"), (32,"reroll"), (64,"groundContact"), (128,"lightDraw"), (256,"unrevealedDraw"), (512,"freeKickLimit")) if flag & bits]
 
 
-def decision_reason(a,b,repeating,dice_outcomes=0):
+def decision_reason(a,b,repeating):
     if b.length and confirmed_unhurt(a):
         if not confirmed_unhurt(b):
             return "unhurtFinish"
-        for reason, left, right in zip(("uses", "shield_breaks", "commands", "equips", "turns"),
-                                        finish_cost(a), finish_cost(b)):
+        for reason, left, right in zip(("uses", "deferItem", "shield_breaks", "commands", "equips", "turns"),
+                                        finish_order(a), finish_order(b)):
             if left != right:
                 return reason
     if a.potion==DICE:
-        if a.length and dice_outcomes:
-            return "policyReroll"
-        return "freeSlotWithD6" if a.length else "rerollImmediateRisk"
+        return "policyReroll"
     if not b.length:
         return "onlyComparableRoot"
     if a.alive!=b.alive:
@@ -1201,15 +1202,17 @@ def decision_reason(a,b,repeating,dice_outcomes=0):
                                     quantities(a), quantities(b)):
             if lhs * (b.mass or 1) != rhs * (a.mass or 1):
                 return reason
-    for key in ("hits","lost","shield_breaks","uses","first_hits","first_lost","first_shield_breaks",
+    for key in ("hits","lost","uses","shield_breaks","first_hits","first_lost","first_shield_breaks",
                 "immediateProgress","statue_value","complete","clear","turns","trade","collected","stock_gain","pickup_at","readiness","first_progress","boundary",
                 "model_unknown","urgent","continued","progress","score","length","root"):
         if key=="uses":
+            if a.uses!=b.uses:
+                return "uses"
+            if bool(a.potion)!=bool(b.potion):
+                return "deferItem"
             if (repeating and not (a.boundary or b.boundary or a.split or b.split) and
                     bool(a.clear or a.progress) != bool(b.clear or b.progress)):
                 return "escapeLoop"
-            if not confirmed_unhurt(a) and a.uses-a.trade!=b.uses-b.trade:
-                return "netUses"
             continue
         if key=="immediateProgress":
             if repeating and a.alive and (a.first_progress==1)!=(b.first_progress==1):
@@ -1283,14 +1286,45 @@ def finish_cost(p):
     return p.uses, shields, p.length + p.uses, equips, p.turns
 
 
-def guard_decision(report):
+def finish_order(plan):
+    uses, *rest = finish_cost(plan)
+    return uses, bool(plan.potion), *rest
+
+
+class ItemProof(NamedTuple):
+    snapshot: object
+    key: tuple
+    plan: bytes
+    forced_hits: int
+    outcomes: int
+    saves_life: bool
+
+
+def item_key(row):
+    return ((row or {}).get("seq"), (row or {}).get("turn"), tuple((row or {}).get("potions") or ()))
+
+
+def item_allowed(report, plan, snapshot):
+    if not plan.potion:
+        return not plan.before[0]
+    proof = getattr(report, "_item_permit", None)
+    return bool(isinstance(proof, ItemProof) and proof.snapshot is snapshot
+                and proof.key == item_key(snapshot) and proof.plan == bytes(plan)
+                and 0 < plan.potion < len(POTION) and POTION[plan.potion] in proof.key[2]
+                and plan.uses >= 1 and proof.outcomes >= 1 and proof.forced_hits > 0
+                and (0 <= plan.hits < proof.forced_hits or proof.saves_life))
+
+
+def guard_decision(report, snapshot=None):
     """Validate the selected plan against the saved win before dispatch."""
     saved, candidate = report.certified, report.best
-    if saved.length and confirmed_unhurt(saved) and (
-            not confirmed_unhurt(candidate) or finish_cost(saved) < finish_cost(candidate)):
+    if saved.length and confirmed_unhurt(saved) and item_allowed(report, saved, snapshot) and (
+            not confirmed_unhurt(candidate) or finish_order(saved) < finish_order(candidate)):
         report.runner = candidate
         report.best = saved
     best = report.best
+    if not item_allowed(report, best, snapshot):
+        raise CudaUnavailable("missing or stale item proof")
     if confirmed_unhurt(best):
         if not 0 < best.length <= ACTION_CAP or (best.before[0] and not best.potion):
             raise CudaUnavailable("unusable first command in verified plan")
@@ -1372,7 +1406,7 @@ def auto_metrics(result):
         "secondMovesProbed": result.second_candidates, "rootCapOmissions": result.roots_truncated,
         "protectiveRoutes": result.safe_groups, "beamPromotions": result.beam_promotions,
         "pickedBy": ("extendedResponse" if x.improved else "delayLimit" if h.stalled_guard in (2, 3)
-                     else decision_reason(result.best, result.runner, result.repeated, result.dice_outcomes)),
+                     else decision_reason(result.best, result.runner, result.repeated)),
         "finalists": result.finalists, "reviewedRoots": result.rechecked,
         "pairedTrialsPerRoot": result.min_reviews, "comparisonDepth": result.compared_depth,
         "deepestTurn": result.peak_depth, "riskExtension": result.extension,
@@ -1416,16 +1450,15 @@ def answer(row):
         cuda = get_search()
         report_progress()
         result = cuda.search(data, snapshot=row)
-        guard_decision(result)
+        best = guard_decision(result, row)
+        lines = [f"VERSION {VERSION}"]
+        labels = write_plan(lines, depth, state, best, result, row)
         repeating = bool(result.repeated)
     except (CudaUnavailable, UnsupportedBoard, OSError, AttributeError, OverflowError, KeyError, TypeError, ValueError, IndexError) as error:
         reason = " ".join(str(error).splitlines())
         return f"ERROR CUDA paused: {reason}\nREPORT\nCUDA paused on this board."
 
-    lines = [f"VERSION {VERSION}"]
     entries = {}
-    best = result.best
-    labels = write_plan(lines, depth, state, best)
     reroll_only = best.potion==DICE and not best.length
     entries[str(depth)] = [{"line": labels, "hpLost": best.lost, "firstHpLost": best.first_lost, "revivals": best.revived,
                             "specialMoveSteps": [i + 1 for i in range(best.length) if best.used_special(i)],
@@ -1488,7 +1521,7 @@ def answer(row):
                     1:"unhurtFinish", 2:"safeObservation", 3:"shield_breaks", 4:"uses",
                     5:"turns", 6:"completeReply", 7:"commands", 8:"survival", 9:"hits",
                     10:"lost", 11:"shield_breaks", 12:"complete", 13:"firstHarm",
-                    14:"turns", 15:"equips"
+                    14:"turns", 15:"equips", 16:"preventHit", 17:"deferItem"
                 }.get(reason,counts["pickedBy"])
     elapsed = time.perf_counter() - start
     analysis = {"observedDrawPools": sum(bool(x.mask) for x in data.pools)-int(bool(data.duel.phase_pool)), "evaluatorVersion": VERSION, "basedOnStateSeq": row.get("seq"), "backend": "cuda",
@@ -1507,27 +1540,17 @@ def answer(row):
     analysis["kernel"] = cuda.kernel_id
     analysis["submission"] = ("CUDA Graph" if cuda.graph_exec and result.staged
                               and result.hardware["mode"] != "shortFinish" else "CUDA kernels")
-    if result.review_potions and result.stages[-1]["allowPotions"]:
-        analysis["consumablesReviewedForProgress"] = True
-    if best.potion == DICE and best.length and result.dice_outcomes:
-        # The reroll count covers the first choice only.
-        analysis["dice"] = {"mode":"policyReroll", "used":True, "outcomes":result.dice_outcomes,
-                            "checked":result.dice_outcomes if best.policy_commands else result.dice_checked,
+    if best.potion == DICE:
+        count = result._item_permit.outcomes
+        analysis["dice"] = {"mode":"policyReroll", "used":True, "outcomes":count, "checked":count,
                             "baselineRisk":None, "worstRisk":None, "requiresObservation":True}
-    elif best.potion == DICE and best.length:
-        analysis["dice"] = {"mode":"freeSlot", "used":True, "outcomes":0, "checked":0,
-                            "baselineRisk":None, "worstRisk":None, "intentsUnchanged":True}
-    elif result.dice_outcomes:
-        baseline, baseline_hits = dice_risk(result.dice_baseline if result.dice_trials or result.dice_baseline else None)
-        worst, worst_hits = dice_risk(result.dice_worst if result.dice_checked else None)
-        analysis["dice"] = {"outcomes": result.dice_outcomes, "checked": result.dice_checked,
-                            "baselineRisk": baseline, "worstRisk": worst,
-                            "baselineHits": baseline_hits, "worstHits": worst_hits, "used": result.best.potion == DICE}
     report = f"F9 CUDA, {counts['evaluated']} plans, {elapsed:.3f} s."
     return "\n".join((*lines, "ANALYSIS " + json.dumps(analysis, separators=(",", ":")), "REPORT", report))
 
 
-def write_plan(lines, depth, state, best):
+def write_plan(lines, depth, state, best, report=None, snapshot=None):
+    if not item_allowed(report, best, snapshot):
+        raise CudaUnavailable("unauthorized item command")
     labels = [move_label(state, best.actions[i]) for i in range(best.length)]
     special = SPECIAL_LABEL[SPECIAL.index(state.special)]
     for i, label in enumerate(labels):
@@ -1546,10 +1569,7 @@ def write_plan(lines, depth, state, best):
         if action == "PlayTile" and code.b >= 0:
             lines.append(f"REPLACE {depth} {code.b}")
     if best.potion:
-        reason = "all checked rerolls improve immediate safety; recheck observed intentions" if best.potion == DICE else (
-            "chosen by the CUDA planner")
-        if best.potion == DICE and best.length:
-            reason = "use D6 and require a fresh observation before the next command"
+        reason = "unavoidable hit confirmed, recheck after use"
         lines.append(f"POTION {POTION[best.potion]} {reason}")
     return labels
 
@@ -1559,7 +1579,7 @@ class MirrorLevel(C.Structure):
     _fields_ = integers("states expanded moves paid outcomes merged close injury limits opaque boundaries wins shields deaths lost revives openMoves chance unweighted")
 
 class MirrorStats(C.Structure):
-    _fields_ = integers("nodes edges arcs pending start end groupWidth offset size extra flags maxNodes maxEdges limit capabilities changed retry waves target rootMoves pn dn result worstTurns commands shields uses safe first adopted checked skips selected split sample maxDepth failedAt freeLoops focus nextWidth shortest noMore proofTurn changedPolicy proofRounds cost pc switchReason equips reused") + [("layer", MirrorLevel * (DEPTH+1))]
+    _fields_ = integers("nodes edges arcs pending start end groupWidth offset size extra flags maxNodes maxEdges limit capabilities changed retry waves target rootMoves pn dn result worstTurns commands shields uses safe first adopted checked skips selected split sample maxDepth failedAt freeLoops focus nextWidth shortest noMore proofTurn changedPolicy proofRounds cost pc switchReason equips reused forcedHits forcedDeath allowedItem allowedOutcomes") + [("layer", MirrorLevel * (DEPTH+1))]
 
 
 def mirror_alloc(device):
@@ -1621,6 +1641,12 @@ def mirror_report(r, reason, elapsed, steps, guide, mode):
                 model="encoded observable battle",
                 throughObservation=obs,verifiedExemplar=r.checked==1,
                 policyFirstApplied=bool(r.adopted),choiceReason=r.switchReason,
+                forcedHitsWithoutItem=r.forcedHits or None, forcedDeathWithoutItem=bool(r.forcedDeath),
+                authorizedItem=POTION[r.allowedItem],
+                itemProofScope=(None if not r.allowedItem else "nextTurn" if r.switchReason==16
+                                else "win" if solved else "observation"),
+                authorizedOutcomes=r.allowedOutcomes,
+                nextTurnProtection=bool(r.adopted and r.switchReason==16),
                 proofNumber=r.pn,disproofNumber=r.dn,
                 worstPaid=r.worstTurns if solved or obs else None,
                 worstCommands=r.commands if solved or obs else None,
@@ -1832,6 +1858,15 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
     sync()
     if r.adopted:
         check(device.download(C.byref(report),output,C.sizeof(report)),"read verified policy")
+        report._item_permit = None
+        plan = report.best
+        short_guard = r.switchReason == 16 and r.result == 0 and not r.cost and plan.horizon == 1
+        saves_life = bool(r.forcedDeath and r.result == 3 and not r.pn and plan.complete)
+        if (plan.potion and r.checked == 1 and r.proofTurn and (r.result in (2, 3) or short_guard)
+                and r.allowedItem == plan.potion and (0 if short_guard else r.target) == plan.hits
+                and r.allowedOutcomes > 0 and plan.policy_commands and plan.alive and not plan.revived):
+            report._item_permit = ItemProof(snapshot, item_key(snapshot), bytes(plan),
+                                            r.forcedHits, r.allowedOutcomes, saves_life)
     if r.checked<0:
         reason="witnessRejected"
     result=mirror_report(r,reason or "resourceBudget",time.perf_counter()-start,steps,guide,

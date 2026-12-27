@@ -117,6 +117,7 @@ struct Input {
     int central, chilling_blood, iron_skin, karma, mindfulness, mechanical_fixes, last_sato_tile;
     int pool_count,intent_pools; DrawPool pools[8];
     Duel duel;
+    int reserve_items;
 };
 struct MoveCode { int kind, a, b, c; };
 struct Events {
@@ -3684,6 +3685,7 @@ __device__ void potion(const Input& p, Board& b, int option) {
 __device__ bool usable_potion(const Input& p, const Board& b, int option) {
     const Unit& h = b.units[0];
     if (!option) return true;
+    if (p.reserve_items) return false;
     if (option<1 || option>DICE || !b.stock[option] || !(b.potions & (1 << option))) return false;
     if (option == HEAL) return h.hp < h.maximum || (p.overflow_guard && !h.shield);
     if (option == SHIELD) return !h.shield;
@@ -3711,6 +3713,7 @@ __device__ bool dice_frees_slot(const Board& b) {
 }
 __device__ bool can_change_board(const Input& p, int option) {
     const Board& b=p.board;
+    if (option && p.reserve_items) return false;
     if (option==DICE) return dice_frees_slot(b);
     if (usable_potion(p,b,option)) return true;
     // Count the item use even when a pickup fills the slot again.
@@ -3815,8 +3818,13 @@ __device__ int command_tie(const Plan& a,const Plan& b) {
     return d ? d : equip_count(b)-equip_count(a);
 }
 // For clean wins minimize uses, broken shields, commands, loads and paid turns, in order.
-__device__ int compare_cost(const Plan& a,const Plan& b) {
+__device__ int compare_spend(const Plan& a,const Plan& b) {
     if (a.uses!=b.uses) return b.uses-a.uses;
+    return int(b.potion!=0)-int(a.potion!=0);
+}
+__device__ int compare_cost(const Plan& a,const Plan& b) {
+    const int spend=compare_spend(a,b);
+    if (spend) return spend;
     const int left=protected_shields(a), right=protected_shields(b);
     if (left!=right) return right-left;
     const int effort=command_tie(a,b);
@@ -3828,7 +3836,8 @@ __device__ int compare_cost(const Plan& a,const Plan& b) {
 __device__ bool beyond_finish(const Plan& p,const Plan& win) {
     if (!win.length || !clean_win(win) || p.complete || p.split) return false;
     if (p.hits || p.lost || p.revived) return true;
-    if (p.uses!=win.uses) return p.uses>win.uses;
+    const int spend=compare_spend(p,win);
+    if (spend) return spend<0;
     int shields=protected_shields(win);
     if (p.shield_breaks!=shields) return p.shield_breaks>shields;
     int least=p.length+p.uses+1, limit=command_count(win);
@@ -3855,13 +3864,12 @@ __device__ int compare_plan(const Plan& a, const Plan& b, bool progress, bool le
     if (chance) return chance;
     if (a.hits != b.hits) return b.hits - a.hits;
     if (a.lost != b.lost) return b.lost - a.lost;
+    int spend=compare_spend(a,b);
+    if (spend) return spend;
     if (a.shield_breaks != b.shield_breaks) return b.shield_breaks - a.shield_breaks;
     // Break cycles only among equally safe continuations.
     if (progress && !a.boundary && !b.boundary && !a.split && !b.split &&
         makes_progress(a)!=makes_progress(b)) return makes_progress(a)?1:-1;
-    // Apply inventory heuristics only outside confirmed clean finishes.
-    int spent_a=a.uses-(!win_a && a.trade), spent_b=b.uses-(!win_b && b.trade);
-    if (spent_a!=spent_b) return spent_b-spent_a;
     if (a.first_hits != b.first_hits) return b.first_hits - a.first_hits;
     if (a.first_lost != b.first_lost) return b.first_lost - a.first_lost;
     if (a.first_shield_breaks != b.first_shield_breaks) return b.first_shield_breaks - a.first_shield_breaks;
@@ -3878,11 +3886,6 @@ __device__ int compare_plan(const Plan& a, const Plan& b, bool progress, bool le
     if (a.trade!=b.trade) return a.trade-b.trade;
     if (!a.complete && a.collected!=b.collected) return a.collected-b.collected;
     if (a.stock_gain!=b.stock_gain) return a.stock_gain-b.stock_gain;
-    // A slot needed on a tied finish can be secured without an extra use.
-    if (a.secondary==HEAL && b.secondary==HEAL && a.uses>1 && a.uses==b.uses &&
-        a.pickup_type==HEAL && b.pickup_type==HEAL && a.pickup_at==b.pickup_at &&
-        a.turns==b.turns && a.potion_healing==b.potion_healing && !!a.potion!=!!b.potion)
-        return !!a.potion-!!b.potion;
     if (!a.complete && a.pickup_at!=b.pickup_at) return b.pickup_at-a.pickup_at;
     // Compare effort only for equivalent completed outcomes.
     if (a.clear && a.alive && !a.urgent && !b.urgent &&
@@ -4572,7 +4575,7 @@ extern "C" __global__ void v8_pack(Request* req, Openings* pools, Work* w, Outpu
             copy_span=hi(copy_span,__popc((unsigned)p.pools[i].mask));
     }
     o->budget=req->budget; o->repeated=w->repeat; o->compared_depth=req->depth;
-    int faces=dice_size(p);
+    int faces=p.reserve_items ? 0 : dice_size(p);
     if (faces) o->dice_outcomes=faces;
     for (int arm=0;arm<POTION_ARMS;++arm) {
         Openings& list=pools[arm];
@@ -4765,7 +4768,7 @@ __device__ bool from_drop(const Input& p,const Plan& r,int item) {
     return held<=0;
 }
 __device__ bool may_use(const Input& p,const Board& b,const Plan& r,int item) {
-    if (item<=0 || item>=DICE || !b.stock[item] || !b.bag_count) return false;
+    if (p.reserve_items || item<=0 || item>=DICE || !b.stock[item] || !b.bag_count) return false;
     if ((b.uncertain_loot&(1<<item)) && from_drop(p,r,item)) return false;
     // Recheck the inventory between uses.
     if (!r.length && (!r.potion || r.potion==DICE)) return false;
@@ -5010,8 +5013,9 @@ extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work
 __device__ bool better_partial(const Lane& a,const Lane& b) {
     if (a.plan.hits!=b.plan.hits) return a.plan.hits<b.plan.hits;
     if (a.plan.lost!=b.plan.lost) return a.plan.lost<b.plan.lost;
+    int spend=compare_spend(a.plan,b.plan);
+    if (spend) return spend>0;
     if (a.plan.shield_breaks!=b.plan.shield_breaks) return a.plan.shield_breaks<b.plan.shield_breaks;
-    if (a.plan.uses!=b.plan.uses) return a.plan.uses<b.plan.uses;
     if (a.plan.collected!=b.plan.collected) return a.plan.collected>b.plan.collected;
     int x=a.plan.score+position(a.board), y=b.plan.score+position(b.board);
     return x>y;
@@ -6215,7 +6219,7 @@ extern "C" __global__ void risk_begin(const Request* q,const Openings* pools,Wor
     __syncthreads();
     for (int k=i;k<OPEN_SETS;k+=blockDim.x) {
         MoveCode move;
-        unsigned doses=inventory_prefix(q->data.board,k);
+        unsigned doses=q->data.reserve_items ? 0 : inventory_prefix(q->data.board,k);
         s.opening_masks[k]=doses;
         s.opening_ends[k]=s.n && doses && !o->extra.draw_roots && q->data.board.lights<0 ?
             pair_moves(q->data,doses&15,doses>>5,-1,move) : 0;
@@ -6265,7 +6269,7 @@ __device__ __noinline__ void joint_responses(const Input& p,const Board& b,const
 __device__ void rescue_options(const Input& p,const Board& b,const Plan& plan,RiskMoves& v) {
     bool flip=!p.free_flip || !plan.length || plan.actions[plan.length-1].kind!=FLIP || kick_in_reach(p,b);
     legal(b,v,flip);
-    if (!b.bag_count || (v.wanted>=0 && v.count>v.wanted)) return;
+    if (p.reserve_items || !b.bag_count || (v.wanted>=0 && v.count>v.wanted)) return;
     int mask=b.potions & ((1<<DICE)-1);
     for (int j=1;j<DICE;++j) if ((mask&(1<<j)) && may_use(p,b,plan,j)) {
         Board after=b; potion(p,after,j); v.extra=j;
@@ -6351,8 +6355,9 @@ __device__ unsigned long long risk_priority(const Input& input,const Board& b,co
     v=(v<<3)+(7-lo(7,p.revived));
     v=(v<<6)+(63-lo(63,p.hits));
     v=(v<<8)+(255-lo(255,p.lost));
+    v=(v<<6)+(63-lo(63,p.uses));
+    v=(v<<1)+!p.potion;
     v=(v<<4)+(15-lo(15,p.shield_breaks));
-    v=(v<<6)+(63-lo(63,p.uses-p.trade));
     v=(v<<18)+lo(262143,hi(0,131072+merit));
     return (v<<16)+(65535-id);
 }
@@ -6379,8 +6384,9 @@ __device__ bool scout_better(const Plan& a,const Plan& b,int due) {
     if (chance) return chance>0;
     if (a.hits!=b.hits) return a.hits<b.hits;
     if (a.lost!=b.lost) return a.lost<b.lost;
+    int spend=compare_spend(a,b);
+    if (spend) return spend>0;
     if (a.shield_breaks!=b.shield_breaks) return a.shield_breaks<b.shield_breaks;
-    if (a.uses-a.trade!=b.uses-b.trade) return a.uses-a.trade<b.uses-b.trade;
     if (a.complete!=b.complete) return a.complete>b.complete;
     if (a.complete && a.turns!=b.turns) return a.turns<b.turns;
     if (a.first_hits!=b.first_hits) return a.first_hits<b.first_hits;
@@ -6851,7 +6857,7 @@ __device__ bool should_replace(const Work& w,const ExtraReport& x,const Plan& a,
     if (x.cutoff && a.lost==baseline && makes_progress(a) &&
         a.first_progress<b.first_progress && (!a.urgent || a.complete || a.boundary)) return true;
     if (a.lost>b.lost || a.shield_breaks>b.shield_breaks) return false;
-    if (a.uses-a.trade>b.uses-b.trade) return false;
+    if (compare_spend(a,b)<0) return false;
     if ((x.flags&X_KOWA) && (a.complete || (a.boundary && !b.boundary))) return true;
     if (a.complete && !b.complete) return true;
     if (a.urgent && !b.urgent && !a.clear) return false;
@@ -6907,7 +6913,7 @@ __device__ bool supplemental_better(const Plan& a,const Plan& b,const Output& o)
     if (a.complete && b.complete && a.turns==b.turns && command_tie(a,b)>0 &&
         compare_plan(a,b,o.repeated)>0) return true;
     if (a.clear && b.clear && a.boundary && b.boundary && a.turns<b.turns &&
-        a.uses-a.trade<=b.uses-b.trade) return true;
+        compare_spend(a,b)>=0) return true;
     return false;
 }
 extern "C" __global__ void breadth_finish(Work* w,Output* o) {
@@ -7250,12 +7256,12 @@ struct MStats {
         target, rootMoves, pn, dn, result, worstTurns, commands, shields, uses, safe,
         first, adopted, checked, skips, selected, split, sample, maxDepth, failedAt, freeLoops,
         focus, nextWidth, shortest, noMore, proofTurn, changedPolicy, proofRounds, cost, pc,
-        switchReason, equips, reused;
+        switchReason, equips, reused, forcedHits, forcedDeath, allowedItem, allowedOutcomes;
     MLevel layer[DEPTH+1];
 };
 struct MValue {
     int pn, dn, type, safe, turns, shields, uses, length, action, arc, first, fail;
-    int hits, lost, firstHarm, equips;
+    int hits, lost, firstHarm, equips, forced, fatal, prefixSteps, prefixItems;
 };
 struct MNode {
     int depth, head, count, tag, next, generation, priority, hits, lost;
@@ -7264,7 +7270,7 @@ struct MNode {
 struct MEdge { MoveCode move; int parent, first, count, flags, paid; };
 struct MArc {
     int dst, breaks, scenario, reveal, weight;
-    unsigned char impact, single;
+    unsigned char impact, single : 1, fatal : 1;
     unsigned short streak;
     int hits, lost;
 };
@@ -7735,6 +7741,7 @@ __device__ void m_link_one(MGraph* g,int start,int t,int reserved) {
         a.reveal=o.observation; a.weight=o.weight;
         a.impact=!!(v.kills || v.damage || v.shields);
         a.single=j.need==0 && j.count==1 && (unsigned)v.streak<=65535u;
+        a.fatal=!!(o.flags&AO_DEAD);
         a.streak=(unsigned short)v.streak;
         if (v.shield_breaks) atomicAdd(&l.shields,v.shield_breaks);
         // Relax the hit bound only after a closed disproof. Exclude deaths and revivals.
@@ -7934,16 +7941,16 @@ __device__ bool m_prefer(const MValue& a,const MValue& b) {
     if(a.hits!=b.hits) return a.hits<b.hits;
     if(a.lost!=b.lost) return a.lost<b.lost;
     // Use the full policy bounds. Each drink is already one graph edge.
-    if(a.type==3 && !a.hits && !a.lost) {
-        if(a.uses!=b.uses) return a.uses<b.uses;
+    if(a.uses!=b.uses) return a.uses<b.uses;
+    if(a.type>=2 && !a.hits && !a.lost) {
         if(a.shields!=b.shields) return a.shields<b.shields;
         if(a.length!=b.length) return a.length<b.length;
         if(a.equips!=b.equips) return a.equips<b.equips;
     }
     if(a.shields!=b.shields) return a.shields<b.shields;
+    if(a.hits && (a.firstHarm<=1)!=(b.firstHarm<=1)) return a.firstHarm>1;
     if(a.turns!=b.turns) return a.turns<b.turns;
     if(a.firstHarm!=b.firstHarm) return a.firstHarm>b.firstHarm;
-    if(a.uses!=b.uses) return a.uses<b.uses;
     if(a.length!=b.length) return a.length<b.length;
     if(a.equips!=b.equips) return a.equips<b.equips;
     if(a.first!=b.first) return a.first<b.first;
@@ -7957,11 +7964,25 @@ __device__ MValue m_and(const MGraph& g,int idx,int parity) {
     if (!e.count || (e.flags & ~AO_UNWEIGHTED)) return u;
     const int equips=move_equips(m_board(g,e.parent),e.move);
     u.type=3;u.pn=0;u.dn=M_INF;u.safe=M_INF;u.first=0;u.fail=M_INF;
+    // Zero steps means the next paid turn has no safety certificate.
+    // Count free commands too, so a cycle cannot be its own witness.
+    u.prefixSteps=!e.flags;
+    u.prefixItems=e.move.kind==M_DRINK;
     MValue worst={};
     for(int j=0;j<e.count;++j) {
         int k=e.first+j;const MArc& a=g.arc[k];
         MValue v=a.dst<0?m_base(a.dst):g.node[a.dst].value[parity];
         u.pn=m_add(u.pn,v.pn); u.dn=lo(u.dn,v.dn);
+        if(u.prefixSteps) {
+            if(a.hits || a.lost || a.dst==M_OPEN || a.dst==M_LOST) u.prefixSteps=0;
+            else if(!e.paid) {
+                if(a.dst<0 || !v.prefixSteps || v.prefixSteps>=ACTIONS) u.prefixSteps=0;
+                else {
+                    u.prefixSteps=hi(u.prefixSteps,1+v.prefixSteps);
+                    u.prefixItems=hi(u.prefixItems,v.prefixItems+(e.move.kind==M_DRINK));
+                }
+            }
+        }
         v.shields+=a.breaks;
         v.hits+=a.hits;v.lost+=a.lost;
         v.firstHarm=a.hits?e.paid:lo(DEPTH+1,v.firstHarm+e.paid);
@@ -7982,12 +8003,15 @@ __device__ MValue m_and(const MGraph& g,int idx,int parity) {
         u.shields=hi(u.shields,v.shields);
         if(!v.dn) u.fail=lo(u.fail,v.fail+e.paid);
     }
+    if(!u.prefixSteps) u.prefixItems=0;
     if(u.dn) u.fail=0;
     u.action=idx;
     return u;
 }
 __device__ bool m_change(const MValue& a,const MValue& b) {
     // Wait for proof, disproof and escape flags to stabilize on open cycles.
+    if (a.forced!=b.forced || a.fatal!=b.fatal || a.prefixSteps!=b.prefixSteps ||
+        a.prefixItems!=b.prefixItems) return true;
     if (!a.type && !b.type) return false;
     if (a.type<0 && b.type<0) return a.fail!=b.fail;
     return a.type!=b.type || a.turns!=b.turns || a.safe!=b.safe ||
@@ -7999,7 +8023,8 @@ __device__ bool m_change(const MValue& a,const MValue& b) {
 // A change in proof numbers or an unresolved move can affect focus even if
 // m_change has already established termination. Compare every value field.
 __device__ bool m_delta(const MValue& a,const MValue& b) {
-    return a.pn!=b.pn || a.dn!=b.dn || a.type!=b.type || a.safe!=b.safe ||
+    return a.prefixSteps!=b.prefixSteps || a.prefixItems!=b.prefixItems ||
+           a.forced!=b.forced || a.fatal!=b.fatal || a.pn!=b.pn || a.dn!=b.dn || a.type!=b.type || a.safe!=b.safe ||
            a.turns!=b.turns || a.shields!=b.shields || a.uses!=b.uses ||
            a.length!=b.length || a.action!=b.action || a.arc!=b.arc ||
            a.first!=b.first || a.fail!=b.fail || a.hits!=b.hits ||
@@ -8027,6 +8052,40 @@ extern "C" __global__ void mirror_reset(MGraph* g) {
     n.generation=n.head<0?6:0;
     g->ready[i]=n.head<0?0:2;
 }
+// Lower bound before the next paid turn ends. A single safe outcome
+// refutes necessity, even if the move cannot guarantee a safe outcome.
+// Free commands inherit only a bound from the previous sweep. Starting
+// at zero prevents a free cycle from certifying its own necessity.
+__device__ int m_forced_hits(const MGraph& g,int id,int in,int& fatal) {
+    fatal=0;
+    bool allFatal=true;
+    const MNode& n=g.node[id];
+    if (n.head<0 || n.count<=0 || (g.r.capabilities&M_BY_COMMAND)) return 0;
+    const Board& b=m_board(g,id);
+    if (b.queued && !(g.r.capabilities&1) && !b.units[0].ice && !b.units[0].stun) return 0;
+    int bound=M_INF;
+    for(int k=n.head;k<n.head+n.count;++k) {
+        const MEdge& e=g.edge[k];
+        if(e.move.kind==M_DRINK) continue;
+        if(e.parent!=id || e.count<=0 || e.flags || e.first<0 || e.first>M_A-e.count) return 0;
+        for(int j=e.first;j<e.first+e.count;++j) {
+            const MArc& a=g.arc[j];
+            int hits=a.hits;
+            if(a.dst==M_OPEN || a.dst>=g.r.nodes) return 0;
+            bool death=a.fatal;
+            if(!e.paid && a.dst>=0) {
+                const MValue& child=g.node[a.dst].value[in];
+                hits+=child.forced;
+                death=death || child.fatal;
+            }
+            allFatal=allFatal && death;
+            if(hits<=0) return 0;
+            bound=lo(bound,hits);
+        }
+    }
+    fatal=bound!=M_INF && allFatal;
+    return bound==M_INF ? 0 : bound;
+}
 extern "C" __global__ void mirror_backup(MGraph* g,int in) {
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i>=g->r.nodes) return;
@@ -8037,12 +8096,29 @@ extern "C" __global__ void mirror_backup(MGraph* g,int in) {
         return;
     }
     MValue best=m_base(M_OPEN); int pn=M_INF,dn=0,fail=0;
+    // m_legal lists every ordinary command before inventory actions.
+    const bool stocked=n.count>0 && g->edge[n.head+n.count-1].move.kind==M_DRINK;
+    int fatal=0;
+    const int forced=stocked ? m_forced_hits(*g,i,in,fatal) : 0;
     int exit=0;
     for(int k=n.head;k<n.head+n.count;++k) {
         const MEdge& e=g->edge[k];
+        if(e.move.kind==M_DRINK && (!forced || e.flags)) continue;
         MValue v=m_and(*g,k,in);
+        // Never spend to buy time, preserve a shield or make inventory space.
+        if(e.move.kind==M_DRINK && v.type>=2 && v.hits>=forced &&
+           !(fatal && v.type==3 && !v.pn)) continue;
         pn=lo(pn,v.pn);dn=m_add(dn,v.dn);fail=hi(fail,v.fail);
-        if(k==n.head || m_prefer(v,best)) best=v;
+        // Ordinary commands precede drinks. Keep a verified way to
+        // defer an equally safe dose, including a free setup command.
+        bool defer=false;
+        if(e.move.kind==M_DRINK && best.action>=n.head && g->edge[best.action].move.kind!=M_DRINK &&
+           best.type==v.type && best.uses<=v.uses) {
+            if(v.type>=2) defer=best.hits==v.hits && best.lost==v.lost;
+            else if(!v.type && best.safe>=v.safe && best.prefixSteps && v.prefixSteps)
+                defer=best.prefixItems<=v.prefixItems && best.prefixItems<=1;
+        }
+        if(!defer && (k==n.head || m_prefer(v,best))) best=v;
         if(!exit) {
             int ok=1;
             for(int j=0;j<e.count;++j) {
@@ -8054,7 +8130,7 @@ extern "C" __global__ void mirror_backup(MGraph* g,int in) {
             exit|=ok;
         }
     }
-    best.pn=pn;best.dn=dn;
+    best.pn=pn;best.dn=dn;best.forced=forced;best.fatal=fatal;
     if(!dn) best.fail=fail;
     n.value[1-in]=best;
     n.tag=exit;
@@ -8068,14 +8144,15 @@ extern "C" __global__ void mirror_escape(MGraph* g,int in) {
     if(in<0) { n.generation=n.head<0?6:0; return; }
     if (n.head<0) return;
     const bool prior=(n.generation & (2<<(1-in)))!=0;
-    if(n.tag) n.generation|=(2<<in);
+    const int bit=2<<in;
+    n.generation=(n.generation&~bit) | (n.tag ? bit:0);
     g->ready[i]=(prior!=!!n.tag) || m_delta(n.value[0],n.value[1]);
 }
 // Disproof requires convergence even when all unknown outcomes count as wins.
 extern "C" __global__ void mirror_read(MGraph* g,int parity,int fixed) {
     MStats& r=g->r;
     const MValue& v=g->node[0].value[parity];
-    r.pc=parity;r.pn=v.pn;r.dn=v.dn;
+    r.pc=parity;r.pn=v.pn;r.dn=v.dn;r.forcedHits=v.forced;r.forcedDeath=v.fatal;
     r.result=v.type;r.worstTurns=v.turns;r.commands=v.length;r.equips=v.equips;
     r.shields=v.shields;r.uses=v.uses;r.first=v.first;r.safe=v.safe;r.failedAt=v.fail;
     r.proofTurn=fixed; r.target=v.hits; r.skips=v.lost; r.shortest=v.firstHarm;
@@ -8114,12 +8191,14 @@ extern "C" __global__ void mirror_focus(MGraph* g,int epoch,int level,int widen)
     if (!self.dn || !self.pn) return;
     int best=M_INF;
     for(int j=n.head;j<n.head+n.count;++j) {
-        if(!g->edge[j].count) continue;
+        const MEdge& e=g->edge[j];
+        if(!e.count || (e.move.kind==M_DRINK && (!self.forced || e.flags))) continue;
         MValue v=m_numbers(*g,j,parity);
         if(v.dn && v.pn) best=lo(best,v.pn);
     }
     for(int j=n.head;j<n.head+n.count;++j) {
-        const MEdge& e=g->edge[j]; if(!e.count) continue;
+        const MEdge& e=g->edge[j];
+        if(!e.count || (e.move.kind==M_DRINK && (!self.forced || e.flags))) continue;
         MValue v=m_numbers(*g,j,parity);
         if(!v.pn || !v.dn || v.pn>m_add(best,widen)) continue;
         int least=M_INF;
@@ -8138,7 +8217,7 @@ extern "C" __global__ void mirror_focus(MGraph* g,int epoch,int level,int widen)
 }
 
 // Replay a concrete trace before committing its first command.
-__device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
+__device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z,bool oneTurn=false) {
     z={};z.alive=1;z.first_progress=DEPTH+1;
     const MValue& root=g.node[0].value[g.r.pc];
     if (root.type!=g.r.result || (root.type==3 && root.pn) || root.length<=0) return false;
@@ -8148,8 +8227,10 @@ __device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
         if (index>=g.r.nodes || z.length>=ACTIONS) return false;
         const MNode& n=g.node[index];
         const MValue& v=n.value[g.r.pc];
-        if (v.type<2 || v.action<n.head || v.action>=n.head+n.count || v.length>=prev) return false;
-        prev=v.length;
+        const int steps=oneTurn?v.prefixSteps:v.length;
+        if ((!oneTurn && v.type<2) || v.action<n.head || v.action>=n.head+n.count ||
+            steps<=0 || steps>=prev) return false;
+        prev=steps;
         const MEdge& e=g.edge[v.action];
         if (e.parent!=index || !e.count || (e.flags&~AO_UNWEIGHTED) ||
             v.arc<e.first || v.arc>=e.first+e.count) return false;
@@ -8166,9 +8247,11 @@ __device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
         if (!ao_closed(x) || x.count!=e.count) return false;
         // Require every outcome to share the settled policy from the same iteration.
         const MValue check=m_and(g,v.action,g.r.pc);
-        if(check.type!=v.type || check.hits!=v.hits || check.lost!=v.lost ||
-           check.uses!=v.uses || check.shields!=v.shields || check.turns!=v.turns ||
-           check.length!=v.length || check.equips!=v.equips || check.arc!=v.arc) return false;
+        if(oneTurn) {
+            if(check.prefixSteps!=v.prefixSteps || check.prefixItems!=v.prefixItems || e.flags) return false;
+        } else if(check.type!=v.type || check.hits!=v.hits || check.lost!=v.lost ||
+                  check.uses!=v.uses || check.shields!=v.shields || check.turns!=v.turns ||
+                  check.length!=v.length || check.equips!=v.equips || check.arc!=v.arc) return false;
         for(int j=0;j<e.count;++j) {
             AoOutcome& branch=out[j];
             const MArc& arc=g.arc[e.first+j];
@@ -8178,7 +8261,10 @@ __device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
                 arc.hits!=hi(branch.events.hits,!!branch.events.lost) ||
                 (!g.r.cost && (branch.flags&AO_HIT))) return false;
             if(arc.dst>=0) {
-                if(arc.dst>=g.r.nodes || g.node[arc.dst].value[g.r.pc].length>=v.length) return false;
+                if(arc.dst>=g.r.nodes) return false;
+                const MValue& child=g.node[arc.dst].value[g.r.pc];
+                if(oneTurn ? (!e.paid && (!child.prefixSteps || child.prefixSteps>=steps))
+                           : child.length>=steps) return false;
                 m_clean(branch.board);
                 if(!identical_position(branch.board,m_board(g,arc.dst))) return false;
             } else if(arc.dst==M_WON) {
@@ -8210,6 +8296,17 @@ __device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
         } else {
             record_move(z,after,m,leaf.events,DEPTH,true,move_equips(b,m));
         }
+        if (oneTurn && e.paid) {
+            const MoveCode first=g.edge[root.action].move;
+            if (drinks!=1 || z.hits || z.lost || z.revived || !z.alive) return false;
+            if(first.kind==M_DRINK) {
+                if(!z.potion || z.potion!=first.a) return false;
+            } else if(z.potion || z.before[0] || !same_move(z.actions[0],first)) return false;
+            z.uses=1;z.policy_commands=root.prefixSteps;z.horizon=1;
+            z.samples=hi(1,z.samples);z.complete=z.clear=0;
+            return true;
+        }
+        if (oneTurn && a.dst<0) return false;
         if (a.dst<0) {
             z.score+=position(after)-3*z.turns+16*after.units[0].hp;
             z.readiness=readiness(after);
@@ -8238,26 +8335,34 @@ __device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
 __device__ int m_cost_reason(const Plan& a,const Plan& b) {
     if(compare_cost(a,b)<=0) return 0;
     if(a.uses!=b.uses) return 4;
+    if(!!a.potion!=!!b.potion) return 17;
     if(protected_shields(a)!=protected_shields(b)) return 3;
     if(command_count(a)!=command_count(b)) return 7;
     if(equip_count(a)!=equip_count(b)) return 15;
     return 5;
+}
+__device__ bool m_verified_finish(const Plan& p) {
+    return p.complete && p.alive && !p.revived && !p.sampled_events && !(p.model_unknown&~64) &&
+           !p.reply_partial && (!p.split || (p.span>0 && p.samples>=p.span));
 }
 __device__ int m_promote(const Output& o,const MValue& v,const Plan& a) {
     const Plan& b=o.best;
     const bool proof=v.type==3 && !v.pn && !v.hits && !v.lost && clean_win(a);
     if(clean_win(b)) return proof ? m_cost_reason(a,b) : 0;
     if(proof) return 1;
+    if(v.type!=3 && m_verified_finish(b)) return 0;
     if(v.hits || v.lost) {
         if(!b.alive || b.revived) return 8;
         if(b.hits<=0 || solved_unhurt(b)) return 0;
         if(v.hits!=b.hits) return v.hits<b.hits ? 9:0;
         if(v.lost!=b.lost) return v.lost<b.lost ? 10:0;
+        if(b.complete && !b.first_hits && !b.first_lost && v.firstHarm<=1 && b.uses<=v.uses) return 0;
+        if(b.uses!=v.uses) return b.uses>v.uses ? 4:0;
+        if(!!a.potion!=!!b.potion) return !a.potion ? 17:0;
         if(v.shields!=b.shield_breaks) return v.shields<b.shield_breaks ? 11:0;
-        if(b.complete && v.type!=3) return 0;
         if(defers_progress(a,b,progress_window(o.hybrid),v.first)) return 0;
         if(v.type==3 && !b.complete) return 12;
-        if(b.first_hits>0 && v.firstHarm>1 && v.turns<=b.turns) return 13;
+        if(b.first_hits>0 && v.firstHarm>1 && (v.type==3 || v.turns<=b.turns)) return 13;
         return v.turns<b.turns && (b.complete || b.boundary)?14:0;
     }
     if(v.type!=2) return 0;
@@ -8265,25 +8370,48 @@ __device__ int m_promote(const Output& o,const MValue& v,const Plan& a) {
     if(!b.alive || b.lost || b.revived || b.hits>0) return 2;
     if(defers_progress(a,b,progress_window(o.hybrid),v.first)) return 0;
     if(v.type==2 && !b.boundary && !b.urgent && !b.reply_partial && !b.model_unknown) return 0;
+    if(b.uses!=v.uses) return b.uses>v.uses?4:0;
+    if(!!a.potion!=!!b.potion) return !a.potion?17:0;
     if(b.shield_breaks!=v.shields) return b.shield_breaks>v.shields?3:0;
-    if(b.uses!=v.uses && b.turns==v.turns) return b.uses>v.uses?4:0;
     if(b.turns!=v.turns) return b.turns>v.turns?5:0;
     if(b.split && b.reply_partial) return 6;
     return 0;
 }
+// Only a single verified dose is allowed on a turn whose later
+// continuation is unknown. A subsequent command gets a fresh snapshot.
+__device__ bool m_prevents_hit(const MStats& r,const MValue& v) {
+    return !r.cost && !r.result && v.forced>0 && v.safe>0 && v.prefixSteps>0 && v.prefixItems==1;
+}
 extern "C" __global__ void mirror_publish(const Request* q,MGraph* g,Output* o,Journal* h) {
     MStats& r=g->r;
-    if (r.result<2 || !r.proofTurn) return;
+    if (!r.proofTurn) return;
     const MValue& v=g->node[0].value[r.pc];
+    const bool oneTurn=m_prevents_hit(r,v);
+    if (r.result<2 && !oneTurn) return;
     Plan z={};
-    if (!m_witness(q->data,*g,z)) {r.checked=-1;return;}
+    if (!m_witness(q->data,*g,z,oneTurn)) {r.checked=-1;return;}
     r.checked=1;r.selected=v.action;r.split=z.split;r.sample=z.samples;
-    int why=m_promote(*o,v,z);
+    if(z.potion) {
+        const MEdge& e=g->edge[v.action];
+        int fatal=0;
+        const int forced=m_forced_hits(*g,0,r.pc,fatal);
+        const bool savesLife=fatal && v.type==3 && !v.pn && z.complete && z.alive && !z.revived;
+        if(e.move.kind!=M_DRINK || e.move.a!=z.potion || e.flags || !e.count ||
+           !forced || forced!=v.forced || fatal!=v.fatal || (z.hits>=forced && !savesLife) ||
+           (!oneTurn && v.type!=3 && v.type!=2) || (v.type==3 && v.pn) ||
+           (clean_win(o->certified) && !o->certified.uses)) return;
+    }
+    if(oneTurn && m_verified_finish(o->best)) return;
+    int why=oneTurn ? 16 : m_promote(*o,v,z);
     if(!why) return;
     r.switchReason=why;
     r.adopted=1;
     o->runner=o->best;o->best=z;
     guard_win(*o);
+    if (z.potion && o->best.potion==z.potion) {
+        r.allowedItem=z.potion;
+        r.allowedOutcomes=g->edge[v.action].count;
+    }
     if (q->seq>=0) {
         h->n_alternatives=0;h->previous.length=0;
         bool old_format=z.split!=1;
