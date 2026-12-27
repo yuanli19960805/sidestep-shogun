@@ -280,6 +280,63 @@ static int deadlines() {
     CHECK(out.best.root==0 && out.hybrid.stalled_guard==4);
     return 0;
 }
+// Use distinct prefixes so deduplication cannot hide an over-budget draw.
+static int reserve_draws(int limit) {
+    CHECK(work.n>0 && work.n<=ROUTES);
+    int before=out.attempts;
+    for (int i=0;i<work.n;++i) {
+        Plan& row=work.rows[i];
+        row={}; row.length=MAIN_LIMIT; row.split=1; row.span=3;
+        for (int j=0;j<row.length;++j) row.actions[j].kind=(i>>j)&1 ? LEFT : RIGHT;
+    }
+    v8_reserve(&work,&out);
+    CHECK(!out.duplicates && !out.incomplete);
+    CHECK(work.extra%2==0 && work.n+work.extra<=work.base_cap);
+    CHECK(out.attempts==before+work.n+work.extra && out.attempts<=limit);
+    return 0;
+}
+static int capped_batches(int unit,bool danger) {
+    Request q={}; q.data=duel(); q.seq=-1; q.depth=12;
+    q.data.board.units[0].hp=5;
+    q.data.board.stock[DICE]=1; q.data.board.potions=1<<DICE;
+    q.data.pool_count=q.data.intent_pools=1; q.data.pools[0].mask=7;
+    q.budget=unit; q.adaptive=1;
+    static Openings pools[POTION_ARMS];
+    pools[0].count=1; pools[0].items[0].seconds=1;
+    __builtin_memset(&out,0,sizeof(out));
+    work.repeat=work.stalled=work.seed_count=0;
+    v8_pack(&q,pools,&work,&out);
+    CHECK(work.dice_budget==dice_size(q.data) && work.dice_budget>0);
+    CHECK(!reserve_draws(unit-work.dice_budget) && work.extra>0);
+    CHECK(out.budget==unit);
+
+    out.best=candidate(0,1);
+    if (danger) out.best.hits=out.best.lost=1;
+    out.dice_checked=work.dice_budget;
+    v8_end(&q,pools,&out,nullptr);
+    int limit=danger ? 3*unit : unit;
+    out.budget=adaptive_target(q,work,out);
+    CHECK(out.budget==limit && out.attempts<=unit);
+    while (out.attempts<limit) {
+        breadth_begin(&q,&work,&out);
+        CHECK(!reserve_draws(limit) && out.budget==limit);
+    }
+    breadth_begin(&q,&work,&out);
+    CHECK(!work.n && !work.extra && out.attempts==limit);
+    CHECK(out.primary+out.siblings+out.dice_trials==out.attempts);
+    return 0;
+}
+static int pair_spacing(int n,int pairs) {
+    int previous=-1;
+    for (int i=0;i<n;++i) {
+        int slot=pair_slot(i,n,pairs);
+        CHECK(slot>previous && slot<pairs);
+        long long scaled=(long long)i*pairs;
+        CHECK((long long)slot*n<=scaled && scaled<(long long)(slot+1)*n);
+        previous=slot;
+    }
+    return 0;
+}
 static int budgets() {
     Request q={}; q.data.board.units[0].hp=5;
     work.firsts=work.pairs=1; work.repeat=work.combos=0;
@@ -289,23 +346,27 @@ static int budgets() {
         out.best=candidate(0,1); out.best.complete=out.best.clear=1;
         CHECK(adaptive_target(q,work,out)==unit);
         out.best.shield_breaks=1;
-        CHECK(adaptive_target(q,work,out)==2*unit);
+        CHECK(adaptive_target(q,work,out)==unit);
         out.best.shield_breaks=0; out.best.uses=1;
-        CHECK(adaptive_target(q,work,out)==8*unit);
+        CHECK(adaptive_target(q,work,out)==3*unit);
         out.best.uses=0; out.best.hits=out.best.lost=1;
-        CHECK(adaptive_target(q,work,out)==8*unit);
+        CHECK(adaptive_target(q,work,out)==3*unit);
         q.adaptive=0;
         CHECK(adaptive_target(q,work,out)==unit);
+        q.adaptive=1;
+        out.best=candidate(0,1);
+        CHECK(adaptive_target(q,work,out)==unit);
+        out.best.reply_partial=1;
+        CHECK(adaptive_target(q,work,out)==3*unit);
+        out.best.reply_partial=0; out.best.potion=DICE; out.best.uses=1;
+        CHECK(adaptive_target(q,work,out)==3*unit);
     }
-    // The second wave must fill exactly the gaps in the first wave.
-    for (int n=2;n<=32;++n) for (int k=1;k<n;++k) {
-        bool seen[32]={};
-        for (int i=0;i<n;++i) {
-            int j=i<k ? pair_slot(i,k,n,0) : pair_slot(i-k,n-k,n,k);
-            CHECK(j>=0 && j<n && !seen[j]);
-            seen[j]=true;
-        }
-    }
+    // Cover partial and full batches, then force the product above 32 bits.
+    for (int pairs=1;pairs<=32;++pairs) for (int n=1;n<=pairs;++n)
+        CHECK(!pair_spacing(n,pairs));
+    CHECK(!pair_spacing(ROUTES,ROOTS*MAX_FIRST));
+    CHECK(!capped_batches(ROUTES/4,false));
+    CHECK(!capped_batches(ROUTES/4,true));
     return 0;
 }
 int main() {

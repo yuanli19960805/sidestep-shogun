@@ -28,8 +28,8 @@ GENERAL_PASSES = 8
 BLOCK_THREADS = 64
 DEFAULT_SLOTS = 4096   # Also used by the rescue frontier.
 MAX_SLOTS = 67108864
-NORMAL_UNITS = 2
-DANGER_UNITS = 8
+NORMAL_UNITS = 1
+DANGER_UNITS = 3
 ACTION_CAP = 2 * DEPTH
 VERSION = "CUDA 10.1.1"
 try:
@@ -183,10 +183,12 @@ def output_layout(slots):
     if not DEFAULT_SLOTS <= slots <= MAX_SLOTS or slots & (slots - 1):
         raise ValueError("invalid CUDA storage class")
     capacity = DANGER_UNITS * slots
+    # Linear probing on the device requires a power-of-two table.
+    table_size = 1 << (2 * capacity - 1).bit_length()
     class Output(C.Structure):
         _anonymous_ = ("report",)
-        _fields_ = [("report", SearchReport), ("plans", Plan * capacity), ("table", I * (2 * capacity)),
-                    ("pair_table", I * (2 * capacity)), ("roots_seen", I * (MAX_FIRST * POTION_ARMS))]
+        _fields_ = [("report", SearchReport), ("plans", Plan * capacity), ("table", I * table_size),
+                    ("pair_table", I * table_size), ("roots_seen", I * (MAX_FIRST * POTION_ARMS))]
     return Output
 
 
@@ -810,7 +812,7 @@ class CudaSearch:
         self.functions = {}
         for n in ("dice_baseline", "assess_dice",
                   "choose_dice", "inspect_step", "inspect_draws", "inspect_paths", "layout", "v8_begin", "v8_openings", "v8_pack",
-                  "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_continue", "v8_schedule",
+                  "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_schedule",
                   "v8_focus", "v8_choose", "v8_end", "risk_begin", "risk_expand",
                      "risk_refill", "risk_keep", "risk_merge", "risk_advance", "risk_finish", "extra_probe", "extra_start", "extra_publish",
                      "breadth_begin", "breadth_finish", "breadth_publish", *MIRROR_FUNCTIONS):
@@ -929,23 +931,19 @@ class CudaSearch:
         else:
             check(self.clear(result, 0, C.sizeof(self.output_type)), "reset output")
         lanes = self.route_unit
-        group_slots = min(self.slots, NORMAL_UNITS * lanes)
         self.call("v8_begin", POTION_ARMS, POTION_ARMS, q, pool, work, result, history)
         self.call("v8_openings", MAX_FIRST * POTION_ARMS, BLOCK_THREADS, q, pool, work)
         self.call("v8_pack", 1, 1, q, pool, work, result)
-        # Both passes share a single review and rescue stage.
-        for phase in (-1, 0, 1, 2):
-            if phase <= 0:
-                if phase == 0:
-                    self.call("v8_continue", 1, 1, q, work, result)
+        for phase in (0, 1, 2):
+            if phase == 0:
                 self.call("v8_seed", lanes, BLOCK_THREADS, q, pool, work, result)
                 for level in range(2):
                     self.call("v8_layer", lanes, BLOCK_THREADS, q, pool, work, result, I(level))
             else:
                 self.call("v8_schedule", 1, 1, q, work, result, I(phase))
-                self.call("v8_focus", group_slots, BLOCK_THREADS, q, pool, work, result)
+                self.call("v8_focus", lanes, BLOCK_THREADS, q, pool, work, result)
             self.call("v8_reserve", 1, 1, work, result)
-            self.call("v8_outcomes", group_slots, BLOCK_THREADS, q, pool, work, result)
+            self.call("v8_outcomes", lanes, BLOCK_THREADS, q, pool, work, result)
             self.call("v8_reduce", 1, 1, work, result)
         self.call("v8_choose", 1, 1, q, work, result)
         self.call("risk_begin", 128, 128, q, pool, work, result)
@@ -968,9 +966,9 @@ class CudaSearch:
     def _supplement(self, report):
         # Publish only complete passes and outcome groups.
         base = self.route_unit
-        if (report.extra.first_budget not in (base, NORMAL_UNITS * base)
+        if (report.extra.first_budget != base
                 or not 0 <= report.attempts <= report.extra.first_budget <= report.budget
-                or report.budget not in (base, NORMAL_UNITS * base, DANGER_UNITS * base)):
+                or report.budget not in (base, DANGER_UNITS * base)):
             raise CudaUnavailable("invalid initial search allocation")
         q, pool, work, result, history = self._auto
         start = time.perf_counter()
@@ -1020,8 +1018,7 @@ class CudaSearch:
             if report.attempts >= report.budget:
                 break
             required = report.attempts < base
-            if not required and not report.roots_truncated and zero_item_finish(
-                    report, shields_ok=report.attempts >= NORMAL_UNITS * base):
+            if not required and not report.roots_truncated and zero_item_finish(report):
                 reason = "zeroUseFinish"
                 break
             before = report.attempts

@@ -5,7 +5,8 @@
 #endif
 enum { CELLS = 12, UNITS = 13, TILES = 10, RANGE = 24, ARENA_EFFECTS = 16, STACK = 3,
        DEPTH = 24, MAIN_LIMIT = 16, ACTIONS = 2 * DEPTH, ROUTES = SIDESTEP_SLOTS,
-       LIMIT = 8*ROUTES, HASH = 2*LIMIT, ROUND_HASH = 4*ROUTES };
+       DANGER_UNITS = 3, LIMIT = DANGER_UNITS*ROUTES, HASH = 8*ROUTES, ROUND_HASH = 4*ROUTES };
+static_assert((HASH & (HASH-1))==0 && HASH>=2*LIMIT, "invalid route table size");
 static_assert(ROUTES>=4096 && (ROUTES & (ROUTES-1))==0, "invalid search storage");
 enum Move { WAIT, LEFT, RIGHT, FLIP, LOAD, FIRE, FACE_LEFT, FACE_RIGHT };
 enum AttackKind { UNKNOWN, DIRECT, CHARGE, BACK_CHARGE, DASH, SHADOW_DASH, BACK_SHADOW_DASH,
@@ -4155,10 +4156,10 @@ struct Work {
     unsigned policy[ROUTES];
     Partner siblings[ROUTES];
     int focus[FINALISTS], ext_winner[FINALISTS], extension_pool[FINALISTS][128], n_prefix[FINALISTS];
-    int n, seed_offset, base_cap, root_cursor, seed_pairs, pairs, firsts, combos, phase, limit, sato_draw;
+    int n, base_cap, root_cursor, seed_pairs, pairs, firsts, combos, phase, limit, sato_draw;
     int extra, focus_n, depth, goal, more, repeat, dice_budget, prior_root, guard_count;
     int best, runner, comparison_depth, extend_previous, roots[ROOTS];
-    int batch, previous_count, grouped, paired_before, scratch[ROUND_HASH];
+    int batch, previous_count, grouped, scratch[ROUND_HASH];
     Plan supplemental;
     Plan prior, seeds[3];
     int seed_count, matched;
@@ -4464,7 +4465,7 @@ __device__ int reserve_dice(int faces,int unit) {
 extern "C" __global__ void v8_pack(Request* req, Openings* pools, Work* w, Output* o) {
     if (threadIdx.x || blockIdx.x) return;
     const Input& p=req->data;
-    w->batch=w->seed_offset=w->paired_before=0; w->supplemental.length=0;
+    w->batch=0; w->supplemental.length=0;
     w->phase=PRIMARY; w->depth=w->goal=req->depth; w->limit=req->budget;
     w->firsts=w->pairs=w->focus_n=w->more=w->root_cursor=w->guard_count=0;
     w->best=w->runner=w->prior_root=-1; w->comparison_depth=req->depth;
@@ -4541,7 +4542,7 @@ extern "C" __global__ void v8_pack(Request* req, Openings* pools, Work* w, Outpu
     w->seed_count=confirmed;
     // Evaluate parents together. Admit only groups with all outcomes covered.
     w->grouped=req->adaptive && copy_span>1;
-    const int coverage=w->grouped ? 2*req->budget:req->budget;
+    const int coverage=req->budget;
     w->base_cap=lo(ROUTES,coverage*4/5-w->dice_budget);
     w->n=w->combos ? lo(req->budget*3/5,w->base_cap) : w->base_cap;
     if (w->sato_draw && copy_span>1) {
@@ -4555,7 +4556,6 @@ extern "C" __global__ void v8_pack(Request* req, Openings* pools, Work* w, Outpu
     if (p.chilling_combo && p.curse_combo) reserve=hi(reserve,(UNITS-1)*(UNITS-1)-1);
     reserve=lo(reserve,hi(0,w->base_cap-1));
     w->n=lo(w->base_cap-reserve,hi(w->n,w->firsts));
-    if (w->grouped) w->n=lo(w->n,req->budget);
     if (w->firsts>w->n) {
         // Interleave item choices when the first layer exceeds capacity.
         int dst=0,ends=0;
@@ -4796,25 +4796,22 @@ __device__ unsigned route_seed(int id,int phase,int batch) {
     x^=x>>16;
     return x?x:1u;
 }
-// The first wave samples floor(i*N/k). Its ordered complement is
-// ceil((j+1)*N/(N-k))-1. Draw the second wave only from that complement.
-__device__ int pair_slot(int i,int n,int pairs,int covered) {
-    int left=pairs-covered;
-    int rank=(int)((long long)i*left/n);
-    return covered ? (int)(((long long)(rank+1)*pairs-1)/left) : rank;
+// Sample evenly across the available pairs without overflowing the product.
+__device__ int pair_slot(int i,int n,int pairs) {
+    return (int)((long long)i*pairs/n);
 }
 extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work* w,Output* o) {
     int id=blockIdx.x*blockDim.x+threadIdx.x;
     if (id>=w->n) return;
     int second=-1,root;
-    const int lane=id+w->seed_offset;
-    int start=hi(w->seed_offset,w->firsts);
+    const int lane=id;
+    const int start=w->firsts;
     bool protect=lane<start+w->seed_pairs;
     int batch=w->batch;
     unsigned generation=route_seed(lane,0,batch);
     if (lane<w->firsts) root=w->jobs[(lane+(batch?w->root_cursor:0))%w->firsts];
     else if (lane<start+w->seed_pairs) {
-        int slot=pair_slot(lane-start,w->seed_pairs,w->pairs,w->paired_before);
+        int slot=pair_slot(lane-start,w->seed_pairs,w->pairs);
         if (batch) slot=(slot+(int)(route_seed(0,1,batch)%(unsigned)w->pairs))%w->pairs;
         root=nth_pair(*w,slot,second);
     } else if (w->pairs && (lane%4)!=0) {
@@ -4822,8 +4819,7 @@ extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work
         root=nth_pair(*w,slot,second);
     } else root=w->jobs[lane%w->firsts];
     int idx=w->n-id-1;
-    bool use_hint=!batch && !protect && idx<=w->seed_count && w->prior_root>=0 &&
-                  (!w->seed_offset || w->seed_offset<=w->firsts+w->paired_before);
+    bool use_hint=!batch && !protect && idx<=w->seed_count && w->prior_root>=0;
     const Plan* seed=use_hint && idx?&w->seeds[idx-1]:&w->prior;
     if (use_hint) {
         root=idx?seed->root:w->prior_root;
@@ -4859,7 +4855,7 @@ extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Wor
     int pick=id;
     // Reserve regular batches for breadth.
     if ((!w->batch || w->batch%3) && !own.protected_path && !own.plan.split &&
-        !finished(own.board) && ((id+w->seed_offset)%4)<2) {
+        !finished(own.board) && (id%4)<2) {
         for (int k=1;k<5;++k) {
             int j=(id+k*(stage ? 53 : 17))%w->n;
             const Lane& contender=source[j];
@@ -4870,7 +4866,7 @@ extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Wor
     Lane f=source[pick];
     if (pick!=id) {
         f.protected_path=f.greedy=f.forced=f.plan.continued=0;
-        f.rng=route_seed(id+w->seed_offset,stage+4,w->batch);
+        f.rng=route_seed(id,stage+4,w->batch);
         atomicAdd(&o->beam_promotions,1);
     }
     int until=stage==0 ? 6 : w->goal;
@@ -4947,9 +4943,6 @@ extern "C" __global__ void v8_reserve(Work* w,Output* o) {
         w->root_cursor=(w->batch?w->root_cursor:0)+lo(w->firsts,first_deferred);
         o->roots_truncated=hi(0,w->firsts-w->root_cursor);
     }
-    if (w->grouped && w->phase==PRIMARY && !w->batch &&
-        o->attempts+w->dice_budget>w->limit*4/5)
-        w->limit=o->budget=2*w->limit;
 }
 extern "C" __global__ void v8_outcomes(const Request* req,const Openings* pools,Work* w,Output* o) {
     int id=blockIdx.x*blockDim.x+threadIdx.x;
@@ -5163,38 +5156,10 @@ extern "C" __global__ void v8_reduce(Work* w,Output* o) {
     w->best=first; w->runner=second;
     o->compared_depth=w->goal;
 }
-// Both waves share logical seeds, paired review and the same certified winner.
-extern "C" __global__ void v8_continue(const Request* req,Work* w,Output* o) {
-    if (blockIdx.x || threadIdx.x) return;
-    const int prior=w->n;
-    w->n=w->extra=0;
-    if (!req->adaptive || !prior || (!w->pairs && !w->combos && !o->roots_truncated)) return;
-    if (!o->roots_truncated) {
-        if (o->certified.length && clean_win(o->certified) && !o->certified.uses &&
-            !protected_shields(o->certified)) return;
-        if (w->best>=0) {
-            const Plan& a=o->plans[w->best];
-            if (a.boundary && unhurt(a) && !a.uses && !a.urgent &&
-                !a.reply_partial && !protected_cost(a) && !w->repeat) return;
-        }
-    }
-    w->limit=o->budget=2*req->budget;
-    if (w->grouped) return;
-    w->seed_offset=prior;
-    w->base_cap=req->budget*4/5;
-    w->n=w->combos ? lo(prior,w->base_cap) : w->base_cap;
-    if (!w->pairs && !w->combos) w->n=lo(w->n,w->firsts-prior);
-    w->paired_before=w->seed_pairs;
-    int free_slots=hi(0,prior+w->n-hi(w->firsts,prior));
-    w->seed_pairs=lo(w->pairs-w->paired_before,free_slots);
-    w->root_cursor=lo(w->firsts,prior+w->n);
-    o->roots_truncated=hi(0,w->firsts-w->root_cursor);
-    o->primary+=w->n;
-}
 extern "C" __global__ void v8_schedule(const Request* req,Work* w,Output* o,int phase) {
     if (blockIdx.x || threadIdx.x) return;
     w->phase=phase;
-    w->n=w->extra=w->seed_offset=w->paired_before=0;
+    w->n=w->extra=0;
     if (!w->focus_n || w->best<0) return;
     const Plan& leader=o->plans[w->best];
     if (phase==REVIEW) {
@@ -5630,21 +5595,20 @@ __device__ void remember_siblings(const Output& o,Journal& h) {
         if (distinct) h.alternatives[h.n_alternatives++]=v;
     }
 }
-// The route limit includes opening waves, chance outcomes, reviews and rerolls.
+// The total includes opening moves, chance outcomes, reviews and rerolls.
 // The verifier and rescue frontier use separate counters.
 __device__ int adaptive_target(const Request& q,const Work& w,const Output& o) {
     const int unit=q.budget;
-    if (!q.adaptive || !w.firsts || (!w.pairs && !w.combos && !o.roots_truncated)) return hi(unit,w.limit);
+    if (!q.adaptive || !w.firsts || (!w.pairs && !w.combos && !o.roots_truncated)) return unit;
     const Plan& a=o.best;
-    if (clean_win(a) && !a.uses)
-        return hi(w.limit,unit*((protected_shields(a) || o.roots_truncated) ? 2:1));
+    if (clean_win(a) && !a.uses) return unit;
     // Uncertain spawns alone cannot establish that an item is necessary.
     bool future=(a.model_unknown&~64)!=0;
     bool danger=!unhurt(a) || a.reply_partial ||
         protected_cost(a)>=HEALTH_UNIT || (o.extra.flags&(X_LOSS|X_EDGE|X_REPLY|X_LIGHT)) ||
         a.potion==DICE || (a.uses && clean_win(a)) || (!future && !a.boundary && a.potion) ||
         (!a.complete && !a.boundary && ((!future && a.urgent) || q.data.board.units[0].hp<=2 || w.repeat));
-    return unit*(danger?8:2);
+    return danger ? DANGER_UNITS*unit : unit;
 }
 extern "C" __global__ void extra_probe(const Request* q,Work* w,Output* o,Journal* h) {
     if (!threadIdx.x && !blockIdx.x) {

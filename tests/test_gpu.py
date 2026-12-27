@@ -113,9 +113,9 @@ def auto(row):
         raise AssertionError(hw)
     limit, attempts = stats["targetTotal"], stats["routeAttempts"]
     if not (unit == solver.hardware_unit(device.sm_count, tuple(device.active_blocks.values()), device.slots)
-            and hw["maxUnits"] in (1, 2, 8) and limit == h["routeLimit"] == unit * hw["maxUnits"]
-            and hw["mode"] == ("danger" if hw["maxUnits"] == 8 else "normal")
-            and extra["baselineBudget"] in (unit, 2 * unit) and extra["baselineBudget"] <= limit
+            and hw["maxUnits"] in (1, 3) and limit == h["routeLimit"] == unit * hw["maxUnits"]
+            and hw["mode"] == ("danger" if hw["maxUnits"] == 3 else "normal")
+            and extra["baselineBudget"] == unit
             and 0 < extra["baselineAttempts"] <= extra["baselineBudget"]
             and extra["baselineAttempts"] <= attempts <= limit
             and stats["budgetUnused"] == limit - attempts
@@ -126,15 +126,24 @@ def auto(row):
 
 @unittest.skipIf(solver is None, "Run this file directly with a runtime directory")
 class Host(unittest.TestCase):
+    def check_layout(self, slots):
+        # Inspect types without allocating the entire device buffer.
+        fields = dict(solver.output_layout(slots)._fields_)
+        self.assertEqual(fields["plans"]._length_, 3 * slots)
+        for name in ("table", "pair_table"):
+            size = fields[name]._length_
+            self.assertEqual(size, 8 * slots)
+            self.assertEqual(size & (size - 1), 0)
+            self.assertLess(size, 1 << 31)
+
     def test_storage_and_occupancy(self):
         gib = 1 << 30
-        self.assertEqual((solver.NORMAL_UNITS, solver.DANGER_UNITS), (2, 8))
+        self.assertEqual((solver.NORMAL_UNITS, solver.DANGER_UNITS), (1, 3))
         for sms, total, free, slots in ((8, 8, 6, 4096), (24, 8, 6, 8192), (64, 8, 6, 16384),
                                         (128, 24, 20, 32768), (128, 24, 1, 8192), (128, 2, 2, 8192)):
             with self.subTest(sms=sms, total=total, free=free):
                 self.assertEqual(solver.storage_slots(sms, total * gib, free * gib), slots)
-                fields = dict(solver.output_layout(slots)._fields_)
-                self.assertEqual(fields["plans"]._length_, 8 * slots)
+                self.check_layout(slots)
         for bad in (2048, 6144, solver.MAX_SLOTS + 1, solver.MAX_SLOTS * 2):
             with self.assertRaises(ValueError):
                 solver.output_layout(bad)
@@ -161,13 +170,8 @@ class Host(unittest.TestCase):
                 self.assertEqual(size, slots)
                 self.assertEqual(solver.hardware_unit(sms, (5, 4, 6, 4), size), unit)
                 self.assertLessEqual(unit, size)
-        # Inspect the type only. Constructing an instance would allocate the entire buffer.
         for slots in (65536, solver.MAX_SLOTS):
-            fields = dict(solver.output_layout(slots)._fields_)
-            self.assertEqual(fields["plans"]._length_, 8 * slots)
-            self.assertEqual(fields["table"]._length_, 16 * slots)
-            self.assertEqual(fields["pair_table"]._length_, 16 * slots)
-            self.assertLess(16 * slots, 1 << 31)
+            self.check_layout(slots)
 
     def test_saved_win_survives_item_override(self):
         for code, name in enumerate(solver.POTION[1:], 1):
@@ -274,16 +278,16 @@ class Device(unittest.TestCase):
                 self.assertEqual(stats["hybrid"]["unthinnedPaidTurns"], 0)
 
     def test_adaptive_budget(self):
-        for units, row in ((1, basic()), (2, exposed(True)), (8, exposed(False))):
-            with self.subTest(units=units):
+        for units, shield, row in ((1, 0, basic()), (1, 1, exposed(True)), (3, 0, exposed(False))):
+            with self.subTest(units=units, shield=shield):
                 best, stats = auto(row)
                 h = stats["hybrid"]
                 self.assertEqual(h["hardware"]["maxUnits"], units)
                 self.assertEqual(h["suffixSeeds"], 0)
                 self.assertLessEqual(h["unthinnedPaidTurns"], h["deepestPaidTurn"])
-                self.assertEqual(best["zeroUseUnhurtWin"], "notFound" if units == 8 else "found")
-                self.assertEqual(best["firstHits"], int(units == 8))
-                self.assertEqual(best["firstShieldBreaks"], int(units == 2))
+                self.assertEqual(best["zeroUseUnhurtWin"], "notFound" if units == 3 else "found")
+                self.assertEqual(best["firstHits"], int(units == 3))
+                self.assertEqual(best["firstShieldBreaks"], shield)
 
     def test_no_item_to_save_shield_or_free_slot(self):
         row = exposed(True)
@@ -342,7 +346,7 @@ class Device(unittest.TestCase):
         self.assertEqual(best["firstShieldBreaks"], 1)
         self.assertGreater(stats["routeAttempts"], 0)
         self.assertLessEqual(stats["routeAttempts"], stats["targetTotal"])
-        self.assertLessEqual(stats["targetTotal"], 8 * device.route_unit)
+        self.assertLessEqual(stats["targetTotal"], 3 * device.route_unit)
         self.assertTrue(stats["hybrid"])
 
     def test_runtime_switch(self):

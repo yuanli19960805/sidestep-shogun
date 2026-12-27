@@ -21,11 +21,11 @@ You control every route choice, shop visit, reward and upgrade. The worker runs 
 
 ## Search and limits
 
-**v10.1.1 · Meikyō** raises the CUDA search capacity so GPUs with more streaming multiprocessors (SMs) can explore more routes when memory allows.
+**v10.1.1 · Meikyō** uses one search unit in normal positions and up to three in total when the position is dangerous. Each unit scales with the GPU’s streaming multiprocessors (SMs), occupancy and available memory.
 
 The solver prioritizes survival and a damage-free win. Among verified damage-free wins it minimizes consumables used, shields broken, turns, commands and tile loads, in that order. If an item-free win is available, it will keep the item even when spending it would save a shield or finish sooner. When it cannot find a damage-free win, it prioritizes fewer hits, then less health lost.
 
-The main search normally looks ahead 12 paid turns. It uses one or two units of route attempts based on GPU occupancy and available memory. High-risk positions can raise the total to eight units and extend the horizon to 24 paid turns. Press F9 to cancel at any time.
+The main search normally looks ahead 12 paid turns. In danger it can look ahead up to 24 paid turns. For example, a GPU with a baseline of 2,560 routes can try up to 7,680 routes in danger, including the initial 2,560. Press F9 to cancel at any time.
 
 The solver plans for different enemy actions, reinforcements and drops using information available during combat. It submits one command and reads the board again. A limited search can miss a safe route. Unseen outcomes and unsupported rules can still lead to damage or defeat.
 
@@ -35,7 +35,7 @@ The runtime recognizes enabled BepInEx and Unity Mod Manager entries. It disting
 
 ## Manage
 
-To upgrade from v9.0.0, v10.0.0, v10.0.1 or v10.1.0, close the game and run the new `Install.cmd`. Close the game before running `Uninstall.cmd`. A compatible BepInEx 5 installation is reused. Existing conflicting files cause a stop. If you have verified the two older solver plug-ins and want to replace them with local backups, run this in the extracted folder.
+To update any supported installation, including the earlier v10.1.1 build, close the game, download and extract the latest ZIP and run `Install.cmd`. Close the game before running `Uninstall.cmd`. A compatible BepInEx 5 installation is reused. Existing conflicting files cause a stop. If you have verified the two older solver plug-ins and want to replace them with local backups, run this in the extracted folder.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -Mode Install -ReplaceLegacy
