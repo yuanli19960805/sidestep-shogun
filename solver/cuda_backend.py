@@ -24,12 +24,12 @@ class UnsupportedBoard(ValueError):
 DEPTH, CELLS, UNITS, TILES, RANGE, ARENA_EFFECTS, STACK = 24, 12, 13, 10, 24, 16, 3
 MAIN_LIMIT = 16
 STANDARD_DEPTH = 12
-GENERAL_PASSES = 8
 BLOCK_THREADS = 64
 DEFAULT_SLOTS = 4096   # Also used by the rescue frontier.
 MAX_SLOTS = 67108864
-NORMAL_UNITS = 1
-DANGER_UNITS = 3
+MIRROR_NODES = 24_576
+MIRROR_EDGES = 147_456
+MIRROR_ARCS = 1_572_864
 ACTION_CAP = 2 * DEPTH
 VERSION = "CUDA 10.1.1"
 try:
@@ -182,7 +182,7 @@ class SearchReport(C.Structure):
 def output_layout(slots):
     if not DEFAULT_SLOTS <= slots <= MAX_SLOTS or slots & (slots - 1):
         raise ValueError("invalid CUDA storage class")
-    capacity = DANGER_UNITS * slots
+    capacity = slots
     # Linear probing on the device requires a power-of-two table.
     table_size = 1 << (2 * capacity - 1).bit_length()
     class Output(C.Structure):
@@ -821,7 +821,7 @@ class CudaSearch:
                   "choose_dice", "inspect_step", "inspect_draws", "inspect_paths", "layout", "v8_begin", "v8_openings", "v8_pack",
                   "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_schedule",
                   "v8_focus", "v8_choose", "v8_end", "risk_begin", "risk_expand",
-                     "risk_refill", "risk_keep", "risk_merge", "risk_advance", "risk_finish", "extra_probe", "extra_start", "extra_publish",
+                     "risk_refill", "risk_keep", "risk_merge", "risk_advance", "risk_finish", "extra_probe",
                      "breadth_begin", "breadth_finish", "breadth_publish", *MIRROR_FUNCTIONS):
             f = P()
             check(bind(drv, "cuModuleGetFunction", C.POINTER(P), P, C.c_char_p)(C.byref(f), self.module, n.encode()), n)
@@ -974,66 +974,19 @@ class CudaSearch:
             check(self.async_download(self.outbox, result, C.sizeof(SearchReport), self.stream),
                   "capture recommendation")
 
-    def _supplement(self, report):
-        # Publish only complete passes and outcome groups.
+    def _fill_unit(self, report):
+        # Tail batches complete the same unit, including any chance groups.
         base = self.route_unit
-        if (report.extra.first_budget != base
-                or not 0 <= report.attempts <= report.extra.first_budget <= report.budget
-                or report.budget not in (base, DANGER_UNITS * base)):
+        if not (0 <= report.attempts <= report.extra.first_budget == report.budget == base):
             raise CudaUnavailable("invalid initial search allocation")
         q, pool, work, result, history = self._auto
         start = time.perf_counter()
-        flags = report.extra.flags
-        light = bool(flags & 256)
         reason = None
-        probe = ExtraReport()
-        ptr = D(result.value + SearchReport.extra.offset)
-
-        def poll():
-            check(self.download(C.byref(probe), ptr, C.sizeof(probe)), "check frontier")
-
-        def run_pass(index):
-            self.call("extra_start", 128, 128, q, work, result, I(index))
-            for level in range(ACTION_CAP):
-                self.call("risk_expand", 4096, 64, q, pool, work, result, I(level))
-                self.call("risk_refill", 128, 128, work, result, I(level))
-                self.call("risk_keep", 4096, 64, q, work, I(level))
-                self.call("risk_merge", 4096, 64, q, work, result, I(level))
-                self.call("risk_advance", 128, 128, q, work, result, I(level))
-                if light or level % 2:
-                    poll()
-                    report_progress()
-                    if not probe.active:
-                        break
-            self.call("extra_publish", 1, 1, q, pool, work, result, history, I(0))
-            poll()
-            report_progress()
-
-        if flags and not zero_item_finish(report, shields_ok=False):
-            safety = bool(flags & (1 | 2 | 4 | 128))
-            for index in range(1, GENERAL_PASSES + 1):
-                run_pass(index)
-                if probe.certified or probe.settled or probe.partial or (probe.deepest < 3 and not probe.active):
-                    break
-            if safety and not probe.certified and not probe.partial:
-                run_pass(33)
-            self.call("extra_publish", 1, 1, q, pool, work, result, history, I(1))
-            check(self.download(C.byref(report), result, C.sizeof(report)), "read extended decision")
-
-        scout_done = time.perf_counter()
         lanes = base
-        stagnant = 0
-        # Allow extra launches for partial batches and outcome groups.
-        chunk = min(base, 1024) if light else base
-        for _ in range(16 + 3 * ((report.budget + chunk - 1) // chunk)):
-            if report.attempts >= report.budget:
-                break
-            required = report.attempts < base
-            if not required and not report.roots_truncated and zero_item_finish(report):
-                reason = "zeroUseFinish"
+        for _ in range(19):
+            if report.attempts >= base:
                 break
             before = report.attempts
-            prior_count = report.count
             self.call("breadth_begin", 1, 1, q, work, result)
             self.call("v8_seed", lanes, BLOCK_THREADS, q, pool, work, result)
             for level in range(2):
@@ -1044,17 +997,11 @@ class CudaSearch:
             self.call("breadth_finish", 1, 1, work, result)
             check(self.download(C.byref(report), result, C.sizeof(report)), "read breadth counters")
             report_progress()
-            if not before <= report.attempts <= min(before + base, report.budget):
+            if not (before <= report.attempts <= report.budget == base):
                 raise CudaUnavailable("invalid supplemental search allocation")
             if report.attempts == before:
                 reason = reason or "noMoreRoutes"
                 break
-            if not required:
-                # Duplicate attempts do not add candidates.
-                stagnant = stagnant + 1 if report.count <= prior_count else 0
-                if stagnant >= 2 and report.attempts < report.budget:
-                    reason = reason or "noNewCandidates"
-                    break
         else:
             if report.attempts < report.budget:
                 reason = reason or "batchLimit"
@@ -1063,8 +1010,8 @@ class CudaSearch:
             check(self.download(C.byref(report), result, C.sizeof(report)), "read joint decision")
         end = time.perf_counter()
         report.extra_timing = {
-            "scoutSeconds": round(scout_done - start, 4),
-            "breadthSeconds": round(end - scout_done, 4),
+            "scoutSeconds": 0.0,
+            "breadthSeconds": round(end - start, 4),
             "baselineComplete": report.attempts >= base,
             "stopReason": reason or "targetReached",
         }
@@ -1131,7 +1078,7 @@ class CudaSearch:
             timing = dict(scoutSeconds=0.0, breadthSeconds=0.0, baselineComplete=False,
                           stopReason="shortFinish")
         else:
-            extra_elapsed = self._supplement(report)
+            extra_elapsed = self._fill_unit(report)
             timing = getattr(report, "extra_timing", {})
             mirror = mirror_check(self, report, snapshot)
         if (not proof and report.hybrid.checked and report.hybrid.warm and not prior
@@ -1145,7 +1092,7 @@ class CudaSearch:
             main_ms += (time.perf_counter() - start) * 1000
         if not report.count or not report.staged or not (report.best.length or report.best.potion):
             raise CudaUnavailable("GPU found no complete playable candidate on this board")
-        if (not 0 < report.attempts <= report.budget <= req.budget * (DANGER_UNITS if snapshot is not None else 1) or report.count > report.attempts or
+        if (not 0 < report.attempts <= report.budget == req.budget == self.route_unit or report.count > report.attempts or
                 report.attempts != report.primary + report.siblings + report.review + report.extension + report.dice_trials):
             raise CudaUnavailable("inconsistent device route budget")
         if keep_plans:
@@ -1161,12 +1108,16 @@ class CudaSearch:
             "blocksPerSM": min(self.active_blocks.values(), default=None),
             "routeUnit": self.route_unit, "scratchSlots": self.slots,
             "maxUnits": report.budget // self.route_unit,
-            "mode": "danger" if report.budget > NORMAL_UNITS * self.route_unit else "normal",
+            "mode": "normal",
         }
         cap = report.extra.first_budget
-        # Supplemental work adds no review quota.
-        budgets = [cap * 60 // 100 + report.budget - cap, cap * 20 // 100,
-                   cap * 15 // 100, cap - cap * 95 // 100]
+        # All stages share one unit. Unspent shares can move between stages.
+        # The opening allocation includes chance siblings. With no live
+        # horizon to extend, paired review can spend all remaining lanes.
+        opening = cap * 4 // 5
+        reserve = (cap - opening) // 2 if report.extension else 0
+        breadth = min(opening, cap * 3 // 5) if report.siblings else opening
+        budgets = [breadth, opening - breadth, cap - opening - reserve, reserve]
         spent = [report.primary, report.siblings + report.dice_trials, report.review, report.extension]
         report.stages = [{"name": name, "target": target, "evaluated": used, "allowPotions": True}
                          for name, target, used in zip(("breadth", "chance", "review", "extension"), budgets, spent)]
@@ -1370,7 +1321,7 @@ def auto_metrics(result):
         "hybrid": {
             "tier": h.tier, "routeLimit": result.budget, "mainTurns": h.nominal,
             "hardware": getattr(result, "hardware", None),
-            "extensionTurns": MAIN_LIMIT, "dangerTurnLimit": DEPTH,
+            "extensionTurns": MAIN_LIMIT, "dangerTurnLimit": 0,
             "mainMs": round(getattr(result, "main_ms", 0.0), 2),
             "idleTurns": h.idle, "delayRemaining": h.remaining,
             "repeatGuard": bool(h.stalled_guard),
@@ -1389,7 +1340,7 @@ def auto_metrics(result):
             "unthinnedActionLayers": h.prefix_actions, "unthinnedPaidTurns": h.prefix_paid,
             "firstCapacityCut": h.truncated_at or None, "firstModelGap": h.lost_at or None,
             "baseEdgesByTurn": [h.short_edges, h.mid_edges, h.long_edges],
-            "dangerEdges": h.scout_edges, "scope": "frontier visits including repeated danger passes"},
+            "dangerEdges": h.scout_edges, "scope": "frontier visits within the standard search"},
         "extraSearch": {"reasons": reasons, "seconds": round(getattr(result,"extra_seconds",0.0),4),
             **getattr(result, "extra_timing", {}),
             "irreversibleUncertain": irreversible_uncertain(result),
@@ -1416,7 +1367,7 @@ def auto_metrics(result):
         "budgetUnit": "route including matching scenarios and rechecks",
         "evaluated": result.count, "duplicates": result.duplicates, "stepTransitions": result.transitions,
         "multiOutcomeGroups": result.bundles, "extraOutcomes": result.siblings, "skippedGroups": result.deferred,
-        "incomplete": result.incomplete, "model": "adaptive rollouts + observable replies + exact frontier merges + stratified beam",
+        "incomplete": result.incomplete, "model": "hardware-sized rollouts + observable replies + exact frontier merges + stratified beam",
         "firstMovesProbed": result.first_candidates, "ineffectiveOrInvalid": result.discarded,
         "secondMovesProbed": result.second_candidates, "rootCapOmissions": result.roots_truncated,
         "protectiveRoutes": result.safe_groups, "beamPromotions": result.beam_promotions,
@@ -1602,35 +1553,42 @@ def write_plan(lines, depth, state, best):
         lines.append(f"POTION {POTION[best.potion]} {reason}")
     return labels
 
-MIRROR_FUNCTIONS = tuple("mirror_layout mirror_init mirror_select mirror_reserve mirror_emit mirror_probe mirror_offsets mirror_expand mirror_link mirror_match mirror_number mirror_store mirror_reset mirror_backup mirror_escape mirror_read mirror_zero mirror_focus mirror_publish short_finish keep_route".split())
+MIRROR_FUNCTIONS = tuple("mirror_layout mirror_init mirror_reuse mirror_select mirror_reserve mirror_emit mirror_probe mirror_offsets mirror_expand mirror_link mirror_match mirror_number mirror_store mirror_reset mirror_backup mirror_escape mirror_read mirror_zero mirror_focus mirror_publish short_finish keep_route".split())
 
 class MirrorLevel(C.Structure):
     _fields_ = integers("states expanded moves paid outcomes merged close injury limits opaque boundaries wins shields deaths lost revives openMoves chance unweighted")
 
 class MirrorStats(C.Structure):
-    _fields_ = integers("nodes edges arcs pending start end pick offset size extra flags maxNodes maxEdges limit capabilities changed frozen waves target rootMoves pn dn result worstTurns commands shields uses safe first adopted checked skips selected split sample maxDepth failedAt freeLoops focus pickDepth shortest noMore proofTurn changedPolicy proofRounds cost pc switchReason equips") + [("layer", MirrorLevel * (DEPTH+1))]
+    _fields_ = integers("nodes edges arcs pending start end groupWidth offset size extra flags maxNodes maxEdges limit capabilities changed retry waves target rootMoves pn dn result worstTurns commands shields uses safe first adopted checked skips selected split sample maxDepth failedAt freeLoops focus nextWidth shortest noMore proofTurn changedPolicy proofRounds cost pc switchReason equips reused") + [("layer", MirrorLevel * (DEPTH+1))]
 
 
 def mirror_alloc(device):
     old = getattr(device, "_mirror", None)
     if old is not None:
         return old
-    shape = (D * 8)()
+    shape = (D * 10)()
     probe=device.buffer(C.sizeof(shape))
     try:
         device.call("mirror_layout",1,1,probe)
         check(device.download(C.byref(shape),probe,C.sizeof(shape)), "read policy layout")
     finally:
         device.free(probe)
-    if shape[1]!=C.sizeof(MirrorStats) or shape[2]!=C.sizeof(Board) or shape[7]!=C.sizeof(MirrorLevel):
+    if (shape[1]!=C.sizeof(MirrorStats) or shape[2]!=C.sizeof(Board) or
+            shape[3]!=MIRROR_NODES or shape[4]!=MIRROR_EDGES or
+            shape[7]!=C.sizeof(MirrorLevel) or shape[8]!=MIRROR_ARCS or shape[9]!=32):
         raise CudaUnavailable("CUDA policy layout mismatch")
-    for cap in (shape[3], 24576, 12288, 4096, 1024):
+    # A cached transition is read from the previous bank while the current
+    # graph is built. Drop reuse before reducing the full node budget.
+    stride=(shape[0]+(MIRROR_NODES+3)*shape[2]+255)&~255
+    for cap, reuse in ((MIRROR_NODES,True),(MIRROR_NODES,False),
+                       (12288,False),(4096,False),(1024,False)):
         try:
-            storage = device.buffer(shape[0]+cap*shape[2])
+            storage = device.buffer(2*stride if reuse else shape[0]+cap*shape[2])
         except (CudaUnavailable, MemoryError) as e:
             if isinstance(e,CudaUnavailable) and "cuMemAlloc" not in str(e):
                 raise
             continue
+        device._mirror_spare=D(storage.value+stride) if reuse else None
         device._mirror=(storage,cap,shape[4],shape[5],shape[6])
         if hasattr(device,"_allocated"):
             device._allocated.append(storage)
@@ -1675,8 +1633,9 @@ def mirror_report(r, reason, elapsed, steps, guide, mode):
                 merged=sums("merged"),freeMerges=r.freeLoops,injuredLeaves=sums("injury"),
                 unknownActions=sums("opaque"),openMoveOrOutcome=sums("openMoves"),
                 unexpanded=sums("unexpanded"),capacityFlags=r.flags,
-                nodeBudget=r.maxNodes,edgeBudget=r.maxEdges,passes=steps,proofPasses=guide,
-                backupSweeps=r.proofRounds,mode=mode,stop=reason,
+                nodeBudget=r.maxNodes,edgeBudget=r.maxEdges,arcBudget=MIRROR_ARCS,
+                passes=steps,proofPasses=guide,
+                backupSweeps=r.proofRounds,reusedProbes=r.reused,mode=mode,stop=reason,
                 seconds=round(elapsed,5),layers=levels)
 
 def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
@@ -1698,11 +1657,10 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
     skills={v.get("name") for v in row.get("skills",()) if isinstance(v,dict)}
     caps=int(row.get("sidestepUnqueue")==1) | (2*("ComboDeal" in skills)) | (4*("ComboBoon" in skills))
     b=report.best
-    urgent=bool(hit_limit or report.extra.flags or b.lost or b.hits or not b.alive or b.revived or b.urgent)
-    depth=DEPTH if urgent else STANDARD_DEPTH
-    full=6 if urgent else 4
-    cap=min(maximum,49152 if urgent else 12288)
-    edges=min(maxedges,327680 if urgent else 73728)
+    depth=STANDARD_DEPTH
+    full=4
+    cap=min(maximum,MIRROR_NODES)
+    edges=min(maxedges,MIRROR_EDGES)
     opts=getattr(device,"_mirror_test",None) or {}
     depth=max(1,min(DEPTH,opts.get("depth",depth)))
     cap=max(1,min(maximum,opts.get("nodes",cap)))
@@ -1712,13 +1670,30 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
         caps |= 8
         depth = command_limit
         cap, edges = min(maximum, 4096), min(maxedges, 49152 if command_limit == 4 else 12288)
+    spare=getattr(device,"_mirror_spare",None)
+    can_keep=spare is not None and snapshot is not None and not opts and not hit_limit and cap<=MIRROR_NODES
+    previous=getattr(device,"_mirror_previous",None)
+    device._mirror_previous=None
+    source=None
+    if can_keep:
+        caps|=64
+        if previous is not None and previous[0] is device.history:
+            source=previous[1]
+            if source.value==graph.value:
+                graph=spare
+            # If the fast pass cannot prove a win, keep reading the last
+            # full graph during this decision's ordinary pass.
+            if command_limit:
+                device._mirror_previous=previous
     call("mirror_init",65536,128,q,graph,I(cap),I(edges),I(depth),I(caps | (hit_limit<<8)))
+    if source is not None:
+        call("mirror_reuse",128,128,graph,source)
     sync()
     steps=guide=0
     def wave(d,focus=0):
         nonlocal steps
         call("mirror_select",r.nodes,64,q,graph,I(d),I(focus))
-        call("mirror_reserve",1,1,graph)
+        call("mirror_reserve",128,128,graph)
         sync()
         if r.start==r.end:
             return False
@@ -1726,21 +1701,25 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
         steps+=1
         end = r.end
         k = r.start
-        chunk = batch
         while k < end:
-            n=min(chunk,end-k)
+            n=min(batch,end-k)
             args=I(k),I(n)
-            call("mirror_probe",n,64,q,graph,*args)
-            call("mirror_offsets",128,128,graph,*args)
-            sync()
-            if r.extra < 0:
-                if n==1:
-                    raise CudaUnavailable("invalid chance allocation")
-                chunk=max(1,n//2)
-                continue
-            call("mirror_expand",n,64,q,graph,*args)
-            call("mirror_link",n,64,graph,*args)
-            call("mirror_match",n,64,graph,I(n))
+            for retry in range(2):
+                call("mirror_probe",n,64,q,graph,*args)
+                call("mirror_offsets",128,128,graph,*args)
+                call("mirror_expand",n,64,q,graph,*args)
+                sync()
+                if not r.retry:
+                    break
+            if r.retry or not 0 < r.size <= n:
+                raise CudaUnavailable("invalid chance allocation")
+            n=r.size
+            # Only the batch crossing the arc cap needs ordered reservation.
+            if r.arcs < MIRROR_ARCS < r.arcs + n + r.extra:
+                call("mirror_link",128,128,graph,I(k),I(n))
+            else:
+                call("mirror_link",n,64,graph,I(k),I(n))
+            call("mirror_match",n*32,128,graph,I(n))
             call("mirror_number",128,128,graph,I(n))
             call("mirror_store",n,64,graph,I(n))
             k+=n
@@ -1749,7 +1728,6 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
 
     def solve():
         call("mirror_reset",r.nodes,128,graph)
-        call("mirror_escape",r.nodes,128,graph,I(-1))
         parity=0
         done=False
         for j in range(0,64,4):
@@ -1766,14 +1744,14 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
         sync()
 
     def resource_stop():
-        return (r.flags&1 or r.nodes>=cap or r.edges>=edges or r.arcs>=393216)
+        return (r.flags&1 or r.nodes>=cap or r.edges>=edges or r.arcs>=MIRROR_ARCS)
 
     def conclude():
         if r.result==3:
             return "allRevealsWon"
         if r.result<0:
             return "allActionsRefuted"
-        if r.result==2 and (not urgent or not (b.lost or b.hits or b.revived) or r.shields==0):
+        if r.result==2 and (not (b.lost or b.hits or b.revived) or r.shields==0):
             return "observationReached"
         if resource_stop():
             return "resourceBudget"
@@ -1786,7 +1764,7 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
             while r.layer[d].expanded < r.layer[d].states:
                 if resource_stop() or not wave(d):
                     return None
-            if r.flags or r.layer[d].limits or r.arcs >= 393216:
+            if r.flags or r.layer[d].limits or r.arcs >= MIRROR_ARCS:
                 return None
             if r.layer[d].wins:
                 solve()
@@ -1797,6 +1775,8 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
                         return None
                     check(device.download(C.byref(report),output,C.sizeof(report)),"read short finish")
                     result = mirror_report(r,"allRevealsWon",time.perf_counter()-start,steps,0,"shortFinish")
+                    if can_keep:
+                        device._mirror_previous=(device.history,graph)
                     result["objective"] = "zero hits, uses and shield breaks"
                     result["untilCommands"] = result.pop("untilPaid")
                     result.pop("fullPaid")
@@ -1855,8 +1835,9 @@ def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
     if r.checked<0:
         reason="witnessRejected"
     result=mirror_report(r,reason or "resourceBudget",time.perf_counter()-start,steps,guide,
-                         "boundedLoss" if hit_limit else ("danger" if urgent else "standard"))
-    # Only relax the bound after disproof. Budget exhaustion leaves it unresolved.
+                         "boundedLoss" if hit_limit else "standard")
+    if can_keep:
+        device._mirror_previous=(device.history,graph)
     if not hit_limit and result["status"]=="disprovenInScope" and (not opts or opts.get("bounded")):
         passes=[]
         ceiling=min(4,max(1,b.hits if b.alive and not b.revived else 4))

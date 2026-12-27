@@ -62,6 +62,20 @@ class PairedReplay(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.recommend(cb, [{}])
 
+    def test_single_unit_and_legacy_replays(self):
+        device = Data(route_unit=2560, slots=4096)
+        plan = Data(repeated=False, budget=2560, attempts=2558,
+                    extra=Data(first_budget=2560, first_attempts=2048))
+        replay.check_budget(Data(), device, plan)
+        plan.budget = 7680
+        with self.assertRaises(ValueError):
+            replay.check_budget(Data(), device, plan)
+        replay.check_budget(Data(NORMAL_UNITS=1, DANGER_UNITS=3), device, plan)
+        plan.budget = 2560
+        plan.extra.first_attempts = 2561
+        with self.assertRaises(ValueError):
+            replay.check_budget(Data(), device, plan)
+
     def test_referee_needs_observed_mechanics(self):
         state = Data(enemies=[])
         inspect = mock.Mock(return_value=(Data(invalid=False, chance_count=0, unknown=0, units=[Data(hp=5)]),
@@ -127,7 +141,7 @@ class Package(unittest.TestCase):
         self.assertIn("solver/evaluator.py", BRIDGE)
         self.assertEqual(deploy.SOLVER_FILES, {Path(s).name for s in sources | BRIDGE if s.startswith("solver/")})
 
-    def test_adaptive_probe(self):
+    def test_single_unit_probe(self):
         self.assertEqual(probe.CUDA_VERSION, "CUDA " + deploy.RELEASE)
         self.assertEqual(probe.basic()["autoDepth"], 12)
         proof = dict(status="proven", verifiedExemplar=True, hitBound=0, worstPaid=1, rootMoves=4)
@@ -137,7 +151,7 @@ class Package(unittest.TestCase):
 
         def validate(fields, depth=12):
             text = f"VERSION {probe.CUDA_VERSION}\nBEST {depth} Attack -1 0 Attack\nANALYSIS " + json.dumps(fields)
-            return probe.validate(text, "test", 5000)
+            return probe.validate(text, "test", 800)
 
         self.assertEqual(validate(meta), meta)
         for bad in (None, {}, dict(stop="deviceMemory"), dict(proof, verifiedExemplar=False),
@@ -145,7 +159,7 @@ class Package(unittest.TestCase):
                     dict(proof, worstPaid=2), dict(proof, rootMoves=0)):
             with self.subTest(mirror=bad), self.assertRaises(RuntimeError):
                 validate(dict(meta, forecasts=dict(stats, mirror=bad)))
-        for updates in (dict(targetTotal=200), dict(targetTotal=5001), dict(routeAttempts=0), dict(hybrid=None)):
+        for updates in (dict(targetTotal=799), dict(targetTotal=2400), dict(routeAttempts=801), dict(routeAttempts=0), dict(hybrid=None)):
             with self.subTest(updates=updates), self.assertRaises(RuntimeError):
                 validate(dict(meta, forecasts=dict(stats, **updates)))
         for changes in (dict(searchDepth=10), dict(depths={"10": [{}]}), dict(kernel="stale")):

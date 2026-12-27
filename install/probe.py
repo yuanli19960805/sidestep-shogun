@@ -33,8 +33,8 @@ def validate(answer, kernel, capacity):
         raise RuntimeError("試算回報的運算核心、環境或深度不符。")
     stats = meta["forecasts"]
     if (not isinstance(stats.get("hybrid"), dict) or not stats["hybrid"] or
-            not 0 < stats["routeAttempts"] <= stats["targetTotal"] <= capacity):
-        raise RuntimeError("自適應搜尋的試算資料或路線預算不符。")
+            not 0 < stats["routeAttempts"] <= stats["targetTotal"] == capacity):
+        raise RuntimeError("主搜尋的試算結果與顯卡路線上限不符。")
     # The baseline can succeed even if the policy graph could not be allocated.
     proof = stats.get("mirror")
     if not isinstance(proof, dict) or proof.get("stop") == "deviceMemory":
@@ -54,8 +54,8 @@ def main(runtime):
     print(f"GPU {ordinal}  {name}  {memory // 1048576} MiB  sm_{sm} → sm_{target}", flush=True)
     print("正在準備 GPU 核心，第一次編譯會較久。", flush=True)
     search = backend.get_search()
-    print(f"{search.sm_count} SM，每單位 {search.route_unit} 條路線。", flush=True)
-    meta = validate(backend.answer(basic()), search.kernel_id, search.route_unit * backend.DANGER_UNITS)
+    print(f"{search.sm_count} SM，每次決策的主搜尋上限為 {search.route_unit:,} 條路線。", flush=True)
+    meta = validate(backend.answer(basic()), search.kernel_id, search.route_unit)
     bad = basic()
     bad["tiles"][0]["attack"]["name"] = "UnknownTestTile"
     if not backend.answer(bad).startswith("ERROR "):

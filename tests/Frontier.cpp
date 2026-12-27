@@ -314,8 +314,9 @@ static int capped_batches(int unit,bool danger) {
     if (danger) out.best.hits=out.best.lost=1;
     out.dice_checked=work.dice_budget;
     v8_end(&q,pools,&out,nullptr);
-    int limit=danger ? 3*unit : unit;
-    out.budget=adaptive_target(q,work,out);
+    int limit=unit;
+    static Journal journal;
+    extra_probe(&q,&work,&out,&journal);
     CHECK(out.budget==limit && out.attempts<=unit);
     while (out.attempts<limit) {
         breadth_begin(&q,&work,&out);
@@ -342,24 +343,34 @@ static int budgets() {
     work.firsts=work.pairs=1; work.repeat=work.combos=0;
     out.extra={}; out.roots_truncated=0;
     for (int unit=ROUTES/4;unit<=ROUTES;unit*=2) {
-        q.adaptive=1; q.budget=work.limit=unit;
+        q.adaptive=1; q.budget=work.limit=out.budget=unit;
+        q.seq=-1;
+        static Journal journal;
         out.best=candidate(0,1); out.best.complete=out.best.clear=1;
-        CHECK(adaptive_target(q,work,out)==unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         out.best.shield_breaks=1;
-        CHECK(adaptive_target(q,work,out)==unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         out.best.shield_breaks=0; out.best.uses=1;
-        CHECK(adaptive_target(q,work,out)==3*unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         out.best.uses=0; out.best.hits=out.best.lost=1;
-        CHECK(adaptive_target(q,work,out)==3*unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         q.adaptive=0;
-        CHECK(adaptive_target(q,work,out)==unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         q.adaptive=1;
         out.best=candidate(0,1);
-        CHECK(adaptive_target(q,work,out)==unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         out.best.reply_partial=1;
-        CHECK(adaptive_target(q,work,out)==3*unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
         out.best.reply_partial=0; out.best.potion=DICE; out.best.uses=1;
-        CHECK(adaptive_target(q,work,out)==3*unit);
+        extra_probe(&q,&work,&out,&journal);
+        CHECK(out.budget==unit && out.extra.first_budget==unit);
     }
     // Cover partial and full batches, then force the product above 32 bits.
     for (int pairs=1;pairs<=32;++pairs) for (int n=1;n<=pairs;++n)
@@ -369,8 +380,90 @@ static int budgets() {
     CHECK(!capped_batches(ROUTES/4,true));
     return 0;
 }
+
+static int schedules() {
+    __builtin_memset(&out,0,sizeof(out));
+    __builtin_memset(&work,0,sizeof(work));
+    Request q={}; q.depth=12; q.seq=-1; q.adaptive=1; q.budget=2560;
+    work.depth=work.goal=12; work.focus_n=work.firsts=4; work.pairs=30;
+    work.limit=out.budget=q.budget; out.attempts=2048; out.compared_depth=12;
+    work.best=0; work.runner=1; out.count=4;
+    for (int i=0;i<4;++i) {
+        Plan& p=out.plans[i]; p=candidate(i,3); p.length=p.turns=p.horizon=12;
+        p.span=1;p.actions[0].kind=i+1;
+        work.focus[i]=i;
+    }
+    for (int i=0;i<8;++i) {
+        q.data.board.units[0].hp=(i&1)?1:7; work.stalled=(i&2)?5:0; work.repeat=(i&4);
+        out.plans[0].urgent=out.plans[0].hits=i&1;
+        allocate_search(q,work,out); CHECK(q.depth==12 && q.budget==2560);
+        v8_schedule(&q,&work,&out,REVIEW);
+        CHECK(work.n==256 && work.base_cap==256 && work.more && out.review==256);
+        CHECK(out.min_reviews==64 && out.max_reviews==64);
+    }
+    out.plans[0].urgent=out.plans[0].hits=work.repeat=work.stalled=0;
+    for(int i=0;i<4;++i) out.plans[i].boundary=1;
+    v8_schedule(&q,&work,&out,REVIEW);
+    CHECK(!work.more && work.n==512 && work.base_cap==512);
+    for(int i=0;i<4;++i) out.plans[i].boundary=0;
+    out.plans[0].boundary=1;out.plans[0].turns=7;out.plans[0].model_unknown=1;
+    CHECK(!needs_continuation(work,out));
+    work.stalled=1;CHECK(needs_continuation(work,out));work.stalled=0;
+    out.plans[0].uses=1;CHECK(needs_continuation(work,out));out.plans[0].uses=0;
+    out.plans[0].shield_breaks=1;CHECK(needs_continuation(work,out));out.plans[0].shield_breaks=0;
+    out.plans[0].reply_partial=1;CHECK(needs_continuation(work,out));out.plans[0].reply_partial=0;
+    out.plans[0].model_unknown=8;CHECK(needs_continuation(work,out));
+    out.plans[0].boundary=out.plans[0].model_unknown=0;out.plans[0].turns=12;
+    for(int i=0;i<4;++i) out.plans[i].model_unknown=16;
+    CHECK(!needs_continuation(work,out));
+    out.plans[2].model_unknown=64;
+    CHECK(needs_continuation(work,out));
+    out.plans[2].sampled_events=1;
+    CHECK(!needs_continuation(work,out));
+    out.plans[2].sampled_events=0;out.plans[2].split=3;out.plans[2].span=4;out.plans[2].samples=3;
+    CHECK(!needs_continuation(work,out));
+    out.plans[2].samples=4;CHECK(needs_continuation(work,out));
+    out.plans[2].samples=out.plans[2].split=0;out.plans[2].span=1;
+    for(int i=0;i<4;++i) out.plans[i].model_unknown=0;
+    out.certified=out.plans[1];out.certified.complete=out.certified.clear=1;
+    CHECK(!needs_continuation(work,out));
+    out.certified.shield_breaks=1;CHECK(needs_continuation(work,out));out.certified.shield_breaks=0;
+    out.certified.uses=1;CHECK(needs_continuation(work,out));out.certified.uses=0;
+    out.certified.length=13;CHECK(needs_continuation(work,out));
+    out.certified={};
+    work.dice_budget=30;work.combos=1; q.data.intent_pools=1;
+    for(int i=0;i<4;++i) out.plans[i].span=3;
+    v8_schedule(&q,&work,&out,REVIEW);
+    CHECK(work.more && work.n%4==0 && work.n*3<=work.base_cap);
+    CHECK(work.base_cap==242 && work.base_cap+work.dice_budget+out.attempts<=work.limit);
+    work.combos=work.dice_budget=q.data.intent_pools=0;
+    for(int i=0;i<4;++i) out.plans[i].span=1;
+    v8_schedule(&q,&work,&out,REVIEW);
+    out.attempts+=work.n;
+    v8_schedule(&q,&work,&out,EXTEND);
+    CHECK(work.goal==16 && work.n==256 && out.extension==256 && out.attempts+work.n==2560);
+    work.n=1; work.extra=0;work.base[0]=0;
+    work.rows[0]=out.plans[0];work.rows[0].horizon=16; work.rows[0].turns=work.rows[0].length=16;
+    v8_reduce(&work,&out);
+    CHECK(work.best==0 && work.runner==1 && out.compared_depth==12 && out.incomplete==1);
+    CHECK(out.plans[0].horizon==12);
+    work.n=4;
+    for (int i=0;i<4;++i) {
+        work.base[i]=i; work.rows[i]=out.plans[i];work.rows[i].horizon=16;
+        work.rows[i].length=work.rows[i].turns=16;work.rows[i].actions[0].kind=i+1;
+        work.ext_winner[i]=-1;
+    }
+    v8_reduce(&work,&out);
+    CHECK(out.compared_depth==16 && work.best>=4 && work.runner>=4);
+    Plan a=out.plans[1];a.boundary=1;
+    int old=admit(work,out,a);a.horizon=16;int deep=admit(work,out,a);
+    CHECK(old>=0 && deep>=0 && old!=deep && out.plans[old].horizon==12);
+    printf("12/16 schedule tests passed\n");
+    return 0;
+}
+
 int main() {
-    if (guards() || searches() || primary_duel() || deadlines() || budgets()) return 1;
+    if (guards() || searches() || primary_duel() || deadlines() || budgets() || schedules()) return 1;
     printf("Frontier tests passed\n");
     return 0;
 }

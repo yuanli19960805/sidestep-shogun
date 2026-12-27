@@ -27,13 +27,15 @@ On the last wave, the solver first checks for a short win. It skips the main sea
 
 The solver prioritizes survival and a damage-free win. Among verified damage-free wins it minimizes consumables used, shields broken, commands, tile loads and turns, in that order. If an item-free win is available, it will keep the item even when spending it would save a shield or finish sooner. When it cannot find a damage-free win, it prioritizes fewer hits, then less health lost.
 
-The main search normally looks ahead 12 paid turns and can extend to 24 in danger. The route limit scales with the GPU’s streaming multiprocessors, occupancy and free VRAM. On the **NVIDIA GeForce GTX 1060 Mobile** with 3 GB of VRAM, the solver can try up to 2,560 routes in a routine position and up to 5,120 more in danger, for a total of 7,680. Press F9 to cancel at any time.
+The solver first looks ahead up to 12 turns. It compares up to four different opening moves and can follow them through turn 16 when the available information supports a longer comparison. Free actions count toward the number of commands without advancing the turn.
+
+The GPU sets one main search limit for all positions. The limit depends on the number of streaming multiprocessors, occupancy and available VRAM. On the tested **NVIDIA GeForce GTX 1060 Mobile** with 3 GB of VRAM, each decision allows up to **2,560 routes**, including random outcomes, reviews and longer continuations. Press F9 to cancel at any time.
 
 Updates and gameplay have been confirmed on the **NVIDIA GeForce GTX 1060 Mobile** and **NVIDIA GeForce RTX 4060 Laptop GPU**.
 
 The solver plans for different enemy actions, reinforcements and drops using information available during combat. It submits one command and reads the board again. A limited search can miss a safe route. Unseen outcomes and unsupported rules can still lead to damage or defeat.
 
-Opening the Unity Mod Manager panel discards pending answers. Closing it refreshes the detected mod set. Press F9 to cancel even during the danger search. The installer and the solver do not upload gameplay records.
+Opening the Unity Mod Manager panel discards pending answers. Closing it refreshes the detected mod set. The installer and solver keep gameplay records on your computer.
 
 The runtime recognizes enabled BepInEx and Unity Mod Manager entries. It distinguishes vanilla, modded and uncertain environments. Recognition does not imply complete rules coverage. Unsupported tile data can pause the solver. The optional Frame Guard plug-in caches narrowly matched reflection lookups in Heroes Expanded and Mechanical Fixes.
 

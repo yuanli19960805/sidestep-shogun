@@ -46,14 +46,15 @@ def check_budget(cb, engine, result):
         if result.budget > cb.PLAN_CAPACITY:
             raise ValueError("Search exceeds reference capacity")
         return
-    # Validate each runtime against its own policy, including earlier adaptive builds.
-    normal, danger = cb.NORMAL_UNITS, cb.DANGER_UNITS
+    # Older references export their own multipliers. Current builds use one unit.
+    normal = getattr(cb, "NORMAL_UNITS", 1)
+    danger = getattr(cb, "DANGER_UNITS", 1)
     baseline = result.extra.first_budget
-    if not ((normal, danger) in ((1, 3), (2, 8)) and 0 < unit <= engine.slots
+    if not ((normal, danger) in ((1, 1), (1, 3), (2, 8)) and 0 < unit <= engine.slots
             and result.budget in (unit, normal * unit, danger * unit)
             and baseline in (unit, normal * unit) and baseline <= result.budget
             and 0 < result.extra.first_attempts <= min(baseline, result.attempts)):
-        raise ValueError("Invalid adaptive route allocation")
+        raise ValueError("Invalid route allocation")
 
 
 def recommend(cb, rows):

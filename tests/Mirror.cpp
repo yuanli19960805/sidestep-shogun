@@ -133,6 +133,36 @@ static int outcomes() {
     CHECK(ao_probe_item(q.data,b,DICE,*out).flags&AO_HIDDEN);
     return 0;
 }
+static int outcome_capacity() {
+    unsigned long long layout[10]={};
+    mirror_layout(layout);
+    CHECK(layout[3]==24576 && layout[4]==147456 && layout[8]==1572864 && layout[9]==32);
+    // A two-outcome action must fit as a whole, even at the final slot.
+    for (int remaining=1; remaining<=2; ++remaining) {
+        g.r={}; g.node[0]={}; g.edge[0]={}; g.job[0]={};
+        g.job[0].count=2;
+        for (int i=0;i<2;++i) {
+            g.out[i]={};
+            g.out[i].scenario=i;
+            g.out[i].flags=AO_BOUNDARY;
+            g.out[i].weight=1;
+        }
+        g.arc[M_A-1].scenario=-1;
+        g.hash[0]=42;
+        m_link_one(&g,0,0,M_A-remaining);
+        CHECK(g.hash[0]==42);
+        if (remaining==1) {
+            CHECK(!g.edge[0].count && (g.edge[0].flags&AO_LIMIT));
+            CHECK(g.r.layer[0].openMoves==1 && !g.r.layer[0].outcomes);
+            CHECK(g.arc[M_A-1].scenario==-1);
+        } else {
+            CHECK(g.edge[0].count==2 && g.r.layer[0].outcomes==2);
+            CHECK(g.arc[M_A-1].scenario==1);
+        }
+    }
+    return 0;
+}
+
 static int cycles() {
     // The sole free action can win or loop forever. Even a very rare loop
     // prevents a finite guarantee. A missing outcome is inconclusive.
@@ -232,7 +262,7 @@ static int effort_ties() {
 }
 
 int main() {
-    if(techniques() || outcomes() || cycles() || baru_wall() || effort_ties()) return 1;
-    printf("Mirror tests passed (techniques, outcomes, cycles, Baru and effort ties)\n");
+    if(techniques() || outcomes() || outcome_capacity() || cycles() || baru_wall() || effort_ties()) return 1;
+    printf("Mirror tests passed (techniques, outcomes, capacity, cycles, Baru and effort ties)\n");
     return 0;
 }
