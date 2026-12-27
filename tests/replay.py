@@ -37,6 +37,22 @@ def snapshots(stream, limit):
     return [unique[k] for k in sorted(unique)[:limit]]
 
 
+def check_budget(cb, engine, result):
+    if result.repeated or not 0 < result.attempts <= result.budget:
+        raise ValueError("Invalid main search budget or non-empty history")
+    unit = getattr(engine, "route_unit", None)
+    if unit is None:
+        # Earlier reference builds have a single fixed capacity.
+        if result.budget > cb.PLAN_CAPACITY:
+            raise ValueError("Search exceeds reference capacity")
+        return
+    baseline = result.extra.first_budget
+    if not (0 < unit <= engine.slots and result.budget in (unit, 2 * unit, 8 * unit)
+            and baseline in (unit, 2 * unit) and baseline <= result.budget
+            and 0 < result.extra.first_attempts <= min(baseline, result.attempts)):
+        raise ValueError("Invalid adaptive route allocation")
+
+
 def recommend(cb, rows):
     engine = cb.get_search()
     initial_speed = getattr(engine, "_speed", None)
@@ -50,25 +66,33 @@ def recommend(cb, rows):
 
     answers = []
     for row in rows:
-        # Reproduce each release's own F9 policy, with fresh history per board.
+        # Let each release select its own default F9 mode.
         engine.history = cb.CombatHistory()
         if initial_speed is not None:
             engine._speed = initial_speed
         plans.clear()
+        request = dict(row, autoDepth=cb.STANDARD_DEPTH, autoplayBackend="cuda", sidestepUnqueue=1)
+        request.pop("autoMode", None)
         with patch.object(engine, "search", observe):
-            response = cb.answer(dict(row, autoDepth=cb.STANDARD_DEPTH, autoMode="normal", sidestepUnqueue=1))
+            response = cb.answer(request)
         if response.startswith("ERROR") or len(plans) != 1:
             answers.append(None)
             continue
         result = plans[0]
-        if result.repeated or not 0 < result.attempts <= result.budget <= cb.PLAN_CAPACITY:
-            raise ValueError("Invalid main search budget or non-empty history")
+        check_budget(cb, engine, result)
         plan = result.best
+        zero = None
+        if hasattr(cb, "confirmed_unhurt"):
+            zero = cb.confirmed_unhurt(plan) and not plan.uses
+            if zero and (plan.potion or plan.consumables() or "\nPOTION " in response):
+                raise ValueError("Item dispatched on a zero-use win")
+            if hasattr(cb, "zero_item_finish") and cb.zero_item_finish(result) and not zero:
+                raise ValueError("Saved zero-use win was discarded")
         action = None
         if not plan.potion:
             m = plan.actions[0]
             action = [m.kind, m.a, m.b, m.c]
-        answers.append(dict(action=action, dose=cb.POTION[plan.potion],
+        answers.append(dict(action=action, dose=cb.POTION[plan.potion], zeroUseWin=zero,
                             covered=result.first_covered, available=result.first_available,
                             routes=result.attempts, budget=result.budget, distinct=result.count,
                             risk=result.risk.attempts,
@@ -89,15 +113,17 @@ def consequence(cb, row, action):
         for queued in enemy.queue:
             if queued.name in ("1701018", "SkyShot") and queued.target_cell is None:
                 queued.target_cell = state.hero.cell
-    options = dict(skills={s["name"]: s.get("level", 1) for s in row.get("skills", ())},
+    options = dict(skills={s["name"]: s.get("level", 1) for s in row.get("skills", ()) if isinstance(s, dict)},
                    coins=row.get("coins", 0), free_flip_used=row["hero"].get("freeFlipUsed", True),
                    retaliation={e["cell"]: e["retaliation"] for e in row["enemies"] if e.get("retaliation")})
     if hasattr(cb, "mechanical_fixes_active"):
         options["mechanical_fixes"] = cb.mechanical_fixes_active(row)
     elif "mechanics" in ((row.get("runtime") or {}).get("features") or ()):
         return None  # An older referee cannot resolve this mod's rules.
+    if hasattr(cb, "observed_sato_tile"):
+        options["last_sato_tile"] = cb.observed_sato_tile(row, state)
     board, event = cb.get_search().inspect(state, cb.MoveCode(*action), **options)
-    if board.invalid or board.chance_count or board.unknown & (2 | 4 | 8 | 16 | 32 | 64 | 128 | 256):
+    if board.invalid or board.chance_count or board.unknown & ~1:
         return None
     if cb.MOVE[action[0]] == "Flip" and board.free_flip_used:
         return None
@@ -112,8 +138,7 @@ def adjudicate(cb, rows):
         elif (left["dose"], left["action"]) == (right["dose"], right["action"]):
             results.append("same")
         elif left["dose"] or right["dose"]:
-            # Drinking a potion causes a new decision. Do not pretend that
-            # another command in the plan has already been committed.
+            # A potion requires a fresh decision before the next command.
             results.append("reviewPotion")
         else:
             a = consequence(cb, row, left["action"])
@@ -133,8 +158,7 @@ def child(mode, directory):
 
 
 def separate(directory, mode, rows):
-    # Sequential processes release CUDA state between builds, and isolate
-    # the Python modules and driver contexts. Only use trusted runtimes.
+    # Only use trusted runtimes. Each gets a separate CUDA context.
     executable = directory / "python" / "python.exe"
     p = subprocess.run([str(executable), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
                         "--child", mode, str(directory)], input=json.dumps(rows).encode(),
@@ -164,8 +188,11 @@ def main():
     summary = separate(old, "referee", list(zip(rows, a, b)))
     print("盤面數", len(rows), "真實戰鬥場數未計算")
     for label, data in (("基準", a), ("候選", b)):
-        print(label, {k: sum(v[k] for v in data if v) for k in
-                      ("covered", "available", "routes", "budget", "distinct", "risk", "extraTransitions")})
+        totals = {k: sum(v[k] for v in data if v) for k in
+                  ("covered", "available", "routes", "budget", "distinct", "risk", "extraTransitions")}
+        known = [v["zeroUseWin"] for v in data if v and v["zeroUseWin"] is not None]
+        totals["zeroUseWin"] = sum(known) if known else None
+        print(label, totals)
     print("首步比較", dict(Counter(summary)))
     for row, verdict in zip(rows, summary):
         if verdict in ("worse", "reviewPotion", "unresolved", "unavailable"):

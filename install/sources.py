@@ -20,7 +20,15 @@ NVRTC = ("nvrtc-12.9.86.zip",
          "nvidia_cuda_nvrtc_cu12-12.9.86-py3-none-win_amd64.whl",
          "72972ebdcf504d69462d3bcd67e7b81edd25d0fb85a2c46d3ea3517666636349")
 NV_DLLS = ("nvrtc64_120_0.dll", "nvrtc-builtins64_129.dll")
-BRIDGE = {"mod/Decisions.cs", "mod/SolverBridge.cs", "mod/StateLogger.cs", "solver/rules.py", "solver/enemy_ai.py"}
+BRIDGE = {"mod/Decisions.cs", "mod/SolverBridge.cs", "mod/StateLogger.cs",
+          "solver/rules.py", "solver/enemy_ai.py", "solver/evaluator.py"}
+LOCAL_SOURCES = {
+    "mod/ContinuousPlay.cs", "mod/CudaWorker.cs", "mod/EncounterReadout.cs", "mod/EnemyDrawSnapshot.cs",
+    "mod/PendingHazards.cs", "mod/RuntimeEnvironment.cs", "mod/SolverProcessJob.cs",
+    "solver/cuda_backend.py", "solver/cuda_search.cu", "solver/sidestep_worker.py",
+    "solver/draw_model.py", "solver/draw_oracle.py", "solver/encounter_inputs.py",
+    "solver/encounter_model.py", "solver/phase_model.py",
+}
 PLUGINS = ("ShogunStateLogger.dll", "Sidestep.FrameGuard.dll")
 RUNTIME = "BepInEx/sidestep/runtime"
 CORE = "BepInEx/core"
@@ -112,9 +120,7 @@ def compose(cache, workspace):
         target = workspace / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(render(raw, recipe))
-    for name in ("mod/ContinuousPlay.cs", "mod/CudaWorker.cs", "mod/PendingHazards.cs", "mod/RuntimeEnvironment.cs",
-                 "mod/SolverProcessJob.cs", "solver/cuda_backend.py", "solver/cuda_search.cu",
-                 "solver/sidestep_worker.py"):
+    for name in sorted(LOCAL_SOURCES):
         shutil.copyfile(REPO / name, workspace / name)
 
 

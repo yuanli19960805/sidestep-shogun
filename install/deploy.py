@@ -8,14 +8,15 @@ import shutil
 import stat
 import tempfile
 
-from sources import LOADER_FILES, NV_DLLS, PLUGINS, RUNTIME, file_hash
+from sources import BRIDGE, LOADER_FILES, LOCAL_SOURCES, NV_DLLS, PLUGINS, RUNTIME, file_hash
 
 META = "BepInEx/sidestep"
 RECEIPT = META + "/install.json"
 PLUGIN_FILES = {"BepInEx/plugins/" + f for f in PLUGINS}
-SOLVER_FILES = {"rules.py", "enemy_ai.py", "cuda_search.cu", "cuda_backend.py", "sidestep_worker.py"}
+SOLVER_FILES = {name.split("/", 1)[1] for name in BRIDGE | LOCAL_SOURCES if name.startswith("solver/")}
 ID = "sidestep-shogun/1"  # Receipt schema, kept stable for upgrades from 1.0.0.
-RELEASE = "10.0.1"
+RELEASE = "10.1.0"
+KERNEL_CACHE = re.compile(re.escape(RUNTIME) + r"/solver/cuda_search_sm[0-9]+-[0-9a-f]{12}\.cubin")
 
 
 def allowed(name):
@@ -26,7 +27,7 @@ def allowed(name):
     part = name[len(RUNTIME) + 1:]
     if part.startswith("solver/"):
         leaf = part[len("solver/"):]
-        return leaf in SOLVER_FILES or bool(re.fullmatch(r"cuda_search_sm[0-9]+-[0-9a-f]{12}\.cubin", leaf))
+        return leaf in SOLVER_FILES or bool(KERNEL_CACHE.fullmatch(name))
     if part in {"nvrtc/bin/" + n for n in NV_DLLS}:
         return True
     return bool(re.fullmatch(r"python/[a-zA-Z0-9_-]+\.(?:cat|dll|exe|txt|pyd|zip|_pth)", part))
@@ -179,6 +180,10 @@ def install(game, stage, replace_legacy=False):
                 raise RuntimeError("安裝後有檔案被修改，未覆寫。" + name)
             before = prior[name]["before"]
         elif old is not None:
+            # A different memory layout can produce an extra cache after installation.
+            # Reuse an identical image without taking ownership of it.
+            if old == new and KERNEL_CACHE.fullmatch(name) and RUNTIME + "/solver/cuda_search.cu" in prior:
+                continue
             if name not in PLUGIN_FILES or not replace_legacy:
                 raise RuntimeError("保留已有的檔案。" + name + "。若為舊版同名求解器，請閱讀 README 的替換說明。")
             before = old

@@ -4,9 +4,7 @@ using System.Text;
 
 public partial class StateLoggerPlugin
 {
-    // The combat manager schedules native and expanded bombs as the same Bomb
-    // object. Walk this list once, in execution order. No mod assembly reference
-    // or access to Sky Shot's random generator is needed.
+    // Serialize pending effects in execution order.
     private static void AppendHazards(StringBuilder sb, int cells)
     {
         sb.Append('[');
@@ -27,8 +25,7 @@ public partial class StateLoggerPlugin
                 }
                 catch (Exception ex)
                 {
-                    // An empty schedule is rejected by the solver. Never report
-                    // a changed task layout as an empty, supposedly safe board.
+                    // An unreadable task must invalidate the forecast.
                     record = "{\"damage\":0,\"groups\":[],\"unsupported\":true}";
                     if (instance != null) instance.ReportError(ex);
                 }
@@ -48,15 +45,50 @@ public partial class StateLoggerPlugin
         return (T)field.GetValue(task);
     }
 
+    // Use snapshot order for owner IDs. Cells can change occupants.
+    private static int HazardOwner(Agent actor)
+    {
+        if (actor == null) return -1; // Includes destroyed Unity objects.
+        // Reserve -2 for a former enemy with no current slot.
+        if (!actor.IsAlive) return actor is Enemy && !((Enemy)actor).Inanimate ? -2 : -1;
+        if (actor == Globals.Hero) return 0;
+        int slot = 0;
+        foreach (Enemy enemy in CombatManager.Instance.Enemies)
+        {
+            if (enemy == null) continue;
+            ++slot;
+            if (actor == enemy) return slot;
+        }
+        return actor is CorruptedSoulBoss ? slot + 1 : -1;
+    }
+
+    private static void AppendHazardOwner(StringBuilder record, Agent actor, int cells)
+    {
+        int owner = HazardOwner(actor);
+        record.Append(",\"owner\":").Append(owner);
+        // Preserve the last known origin of a delayed effect.
+        if (owner == -2 && actor.Cell != null)
+        {
+            int cell = actor.Cell.IndexInGrid;
+            if (cell >= 0 && cell < cells) record.Append(",\"ownerCell\":").Append(cell);
+        }
+    }
+
     private static string PendingHazard(object task, int cells, bool sky)
     {
         StringBuilder record = new StringBuilder();
         if (task is CorruptionAttackCombatTask)
         {
             var groups = PendingField<List<List<Cell>>>(task, "cellsToStrike");
-            int start = Math.Max(0, PendingField<int>(task, "iCurrentCellGroup") - 1);
+            int next = PendingField<int>(task, "iCurrentCellGroup");
+            if (next < 0) throw new InvalidOperationException("Invalid corruption countdown.");
+            int start = Math.Max(0, next - 1);
             if (groups == null || start >= groups.Count) return null;
-            record.Append("{\"damage\":").Append(PendingField<int>(task, "damage")).Append(",\"groups\":[");
+            record.Append("{\"damage\":").Append(PendingField<int>(task, "damage"));
+            AppendHazardOwner(record, PendingField<Agent>(task, "attacker"), cells);
+            record.Append(",\"groups\":[");
+            // An empty group represents a warning turn.
+            if (next == 0) record.Append("[],");
             for (int i = start; i < groups.Count; ++i)
             {
                 if (i > start) record.Append(',');
@@ -70,15 +102,16 @@ public partial class StateLoggerPlugin
             }
             return record.Append("]}").ToString();
         }
-        // Both tasks pre-decrement and resolve below zero. Zero means due
-        // at the end of the next paid turn. Preserve the solver's sorted
-        // blast footprint, which also identifies the occupied item cell.
+        // Zero means the effect is due after the next paid turn.
+        // Keep bomb cells in grid order so the solver can recover the center.
         int wait = PendingField<int>(task, sky ? "Remaining" : "nTurnsLeft");
         if (wait < 0) return null;
         if (wait > 9) throw new InvalidOperationException("Invalid hazard countdown.");
         int damage = sky ? 1 : PendingField<int>(task, "damage");
         object effect = PendingField<object>(task, sky ? "Effect" : "attackEffect");
         record.Append("{\"damage\":").Append(damage).Append(",\"heals_boss\":false,\"effect\":").Append(Str(effect.ToString()));
+        if (sky) record.Append(",\"owner\":0");
+        else AppendHazardOwner(record, PendingField<Agent>(task, "agentWhoPlacedTheBomb"), cells);
         if (sky)
         {
             int arrows = PendingField<int>(task, "Count");

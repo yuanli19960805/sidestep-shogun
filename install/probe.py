@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 F9_DEPTH = 12  # Request and reply slot. The primary search uses 12 paid turns.
-CUDA_VERSION = "CUDA 10.0.1"
+CUDA_VERSION = "CUDA 10.1.0"
 
 
 def basic():
@@ -52,12 +52,10 @@ def main(runtime):
     _, device = backend.detect_device()
     ordinal, _, name, sm, memory, target = device
     print(f"GPU {ordinal}  {name}  {memory // 1048576} MiB  sm_{sm} → sm_{target}", flush=True)
-    source = (runtime / "solver/cuda_search.cu").read_bytes()
-    image = backend.kernel_image(target, source)
-    if not image.exists():
-        print("正在本機編譯 GPU 核心，第一次會較久。", flush=True)
-        image.write_bytes(backend.compile_image(target, source).raw)
-    meta = validate(backend.answer(basic()), image.stem, backend.PLAN_CAPACITY)
+    print("正在準備 GPU 核心，第一次編譯會較久。", flush=True)
+    search = backend.get_search()
+    print(f"{search.sm_count} SM，每單位 {search.route_unit} 條路線。", flush=True)
+    meta = validate(backend.answer(basic()), search.kernel_id, search.route_unit * backend.DANGER_UNITS)
     bad = basic()
     bad["tiles"][0]["attack"]["name"] = "UnknownTestTile"
     if not backend.answer(bad).startswith("ERROR "):

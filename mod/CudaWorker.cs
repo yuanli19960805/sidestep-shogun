@@ -5,8 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-// Accessed on the bridge's background thread, one board at a time.
-// No shell, network listener, credential, global mutex, or shared temporary file.
+// Serialize requests to the worker on a background thread.
 internal static class CudaWorker
 {
     private static readonly object Gate = new object();
@@ -48,21 +47,30 @@ internal static class CudaWorker
         return data;
     }
 
-    private static void Stop(Process p)
+    private static bool Stop(Process p)
     {
-        if (p == null) return;
-        try { if (!p.HasExited) p.Kill(); } catch (InvalidOperationException) { }
-        catch (System.ComponentModel.Win32Exception) { }
+        if (p == null) return true;
+        try { if (!p.HasExited) p.Kill(); return true; }
+        catch (InvalidOperationException) { return true; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    // Close the worker's job if a blocked pipe survives a failed stop.
+    private static void CloseWorkerJob()
+    {
+        if (lifetime == null) return;
+        lifetime.Dispose();
+        lifetime = null;
     }
 
     private static void Reset()
     {
-        Stop(worker);
+        if (!Stop(worker)) CloseWorkerJob();
         if (worker != null) worker.Dispose();
         worker = null;
     }
 
-    internal static string Exchange(string folder, string board, Func<bool> cancelled, bool standardAutoplay = false)
+    internal static string Exchange(string folder, string board, Func<bool> cancelled)
     {
         lock (Gate)
         {
@@ -77,19 +85,18 @@ internal static class CudaWorker
                 Process current = worker;
                 object timeoutGate = new object();
                 bool done = false;
-                // Idle guard, independent of cancellation. Only a negotiated
-                // F9 progress marker starts another interval.
-                int timeoutMs = standardAutoplay ? 120000 : 60000;
+                int failedStops = 0;
+                // Only a progress frame resets the idle watchdog.
+                const int timeoutMs = 120000;
                 Stopwatch clock = Stopwatch.StartNew();
                 using (var watchdog = new Timer(delegate(object _)
                 {
                     lock (timeoutGate)
                     {
-                        // Never wait for this process on Unity's main thread.
                         if (!done && (cancelled() || clock.ElapsedMilliseconds >= timeoutMs))
                         {
-                            Stop(current);
-                            done = true;
+                            if (Stop(current)) done = true;
+                            else if (++failedStops == 3) CloseWorkerJob();
                         }
                     }
                 }, null, 50, 50))
@@ -107,7 +114,7 @@ internal static class CudaWorker
                         while (true)
                         {
                             length = BitConverter.ToInt32(ReadExact(output, 4), 0);
-                            if (length != -1 || !standardAutoplay) break;
+                            if (length != -1) break;
                             lock (timeoutGate)
                             {
                                 if (done || cancelled()) throw new OperationCanceledException();

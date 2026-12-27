@@ -4,18 +4,13 @@ using UnityEngine.InputSystem;
 
 public partial class StateLoggerPlugin
 {
-    private enum AutoplayMode { Off, Standard, Fast }
-
-    private const int StandardDepth = 12;
-    private const int FastDepth = 12;
+    private bool autoplay;
     private static readonly string ControlDirectory = Path.Combine(
         System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
         "ShogunShowdownAutoplay");
     private static readonly string StartRequest = Path.Combine(ControlDirectory, "start-cuda.request");
-    private static readonly string StartFastRequest = Path.Combine(ControlDirectory, "start-cuda-fast.request");
-    private static readonly string LegacyStartRequest = Path.Combine(ControlDirectory, "start.request");
     private static readonly string StopRequest = Path.Combine(ControlDirectory, "stop-cuda.request");
-    private bool f9Held, clearingRequests, quitting;
+    private bool f9Held, f9UnityHeld, f9FocusGuard, clearingRequests, quitting;
     private static bool nativeUnavailable;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -31,66 +26,93 @@ public partial class StateLoggerPlugin
         }
         return fallback;
     }
-    private AutoplayMode autoplayMode;
     private bool previousRunInBackground;
     private float nextRequestCheck;
     private float nextAutomaticAction;
     private int? queuedTileTurn;
     private int queuedTileFrame;
 
-    // A paid tile enters the queue now. CombatManager.Update calls TriggerTurn
-    // later in this frame or the next, depending on Unity script order.
+    // A paid tile may start its turn on the next frame.
     private void NoteQueuedTile(int beforeTurn, bool freePlay)
     {
-        if (freePlay || autoplayMode == AutoplayMode.Off || turn != beforeTurn) return;
+        if (freePlay || !autoplay || turn != beforeTurn) return;
         queuedTileTurn = beforeTurn;
         queuedTileFrame = Time.frameCount;
         nextAutomaticAction = 0f;
     }
 
-    private static bool IsAutoplayDepth(int depth)
+    // Focus can change between input samples.
+    private void OnApplicationFocus(bool focused)
     {
-        return depth == StandardDepth;
+        if (!focused) f9FocusGuard = true;
     }
 
-    // A held F9 must be released before it can trigger another transition.
-    // InputSystem also covers short taps between two physical key samples.
+    // Latch only a held key so consecutive taps remain distinct.
     private bool PressedF9(Keyboard keyboard)
     {
-        if (!Application.isFocused && autoplayMode == AutoplayMode.Off)
-        {
-            f9Held = true;
-            return false;
-        }
         // Unity may freeze its last input frame when the game loses focus.
         bool readUnity = Application.isFocused && keyboard != null;
-        bool down = PhysicalF9(readUnity && keyboard[Key.F9].isPressed);
+        bool unityDown = readUnity && keyboard[Key.F9].isPressed;
+        bool down = PhysicalF9(unityDown);
         bool edge = readUnity && keyboard[Key.F9].wasPressedThisFrame;
-        bool pressed = !f9Held && (down || edge);
-        f9Held = down || edge;
-        return pressed;
+        bool released = readUnity && keyboard[Key.F9].wasReleasedThisFrame;
+        // Unity can report the same press one frame after the native poll.
+        bool newUnityPress = edge && (!f9Held || (f9UnityHeld && released));
+        // A new native press can follow a release in the same frame.
+        bool newNativePress = down && (!f9Held || (released && !unityDown));
+        bool pressed = newUnityPress || newNativePress;
+        f9Held = unityDown || (down && !(released && newUnityPress));
+        f9UnityHeld = unityDown;
+        if (!Application.isFocused) f9FocusGuard = true;
+        bool blockStart = f9FocusGuard && !autoplay;
+        if (Application.isFocused && !down && !unityDown) f9FocusGuard = false;
+        return pressed && !blockStart;
     }
 
-    private void ClearStarts()
+    // Discard stale markers after the launcher's startup window.
+    private static bool TakeStart()
     {
-        if (File.Exists(StartFastRequest)) File.Delete(StartFastRequest);
-        if (File.Exists(StartRequest)) File.Delete(StartRequest);
-        if (File.Exists(LegacyStartRequest)) File.Delete(LegacyStartRequest);
+        if (!File.Exists(StartRequest)) return false;
+        try
+        {
+            // Allow a stop request to remove the marker while it is open.
+            using (File.Open(StartRequest, FileMode.Open, FileAccess.Read, FileShare.Delete))
+            {
+                System.DateTime stamp = File.GetLastWriteTimeUtc(StartRequest);
+                double age = (System.DateTime.UtcNow - stamp).TotalSeconds;
+                File.Delete(StartRequest);
+                return age >= -2 && age < 180;
+            }
+        }
+        catch (IOException) { return false; } // The marker may be in use or already gone.
     }
 
     private bool PauseAutomation(string source)
     {
         clearingRequests = true;
-        SetAutoplayMode(AutoplayMode.Off);
-        if (source != null) Logger.LogInfo("Autoplay stop received via " + source + ".");
-        // Keep the stop marker until any conflicting launcher requests are gone.
-        ClearStarts();
+        SetAutoplay(false, source);
+        // Clear the start request first so a stop always wins.
+        if (File.Exists(StartRequest)) File.Delete(StartRequest);
         if (File.Exists(StopRequest)) File.Delete(StopRequest);
         clearingRequests = false;
         return false;
     }
 
-    // False also suppresses result dispatch and manual actions for this update.
+    // Check for a stop before every input, including free queue edits.
+    private bool MaySubmit()
+    {
+        if (!autoplay || quitting || clearingRequests) return false;
+        if (File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
+        if (!f9Held && PhysicalF9(false))
+        {
+            f9Held = true;
+            f9UnityHeld = false;
+            return PauseAutomation("F9");
+        }
+        return true;
+    }
+
+    // Returning false blocks both submission and dispatch for this frame.
     private bool ReadContinuousPlayControls()
     {
         if (quitting) return false;
@@ -98,101 +120,78 @@ public partial class StateLoggerPlugin
         Keyboard keyboard = Keyboard.current;
         bool pressed = PressedF9(keyboard);
         if (clearingRequests) return PauseAutomation(null);
-        if (pressed && autoplayMode != AutoplayMode.Off) return PauseAutomation("F9");
-        if ((autoplayMode != AutoplayMode.Off || pressed || now >= nextRequestCheck) &&
+        if (pressed && autoplay) return PauseAutomation("F9");
+        if ((autoplay || pressed || now >= nextRequestCheck) &&
             File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
         if (RuntimeEnvironment.PanelOpen())
         {
-            // A mod toggle can change combat rules without changing the board.
-            // Discard pending, completed and cached answers, preserving F9 mode.
-            if (solver.Busy || pendingDepth != 0 || analysis != null) InvalidateAnalysis();
+            // A mod change can invalidate a decision without changing the board.
+            if (solver.Busy) solver.Cancel();
             return false;
         }
-        if (analysisMode != AutoplayMode.Off && solver.Busy &&
-            (Time.timeScale == 0f || WhyHeroCannotAct() != null)) InvalidateAnalysis();
+        if (solver.Busy && (Time.timeScale == 0f || WhyHeroCannotAct() != null)) solver.Cancel();
         if (pressed && Application.isFocused && keyboard != null && !keyboard.ctrlKey.isPressed &&
             !keyboard.altKey.isPressed && !keyboard.shiftKey.isPressed)
         {
-            ClearStarts();
-            SetAutoplayMode(AutoplayMode.Standard);
-            Logger.LogInfo("Autoplay start received via F9.");
+            if (File.Exists(StartRequest)) File.Delete(StartRequest);
+            if (File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
+            SetAutoplay(true, "F9");
         }
         else if (now >= nextRequestCheck)
         {
             nextRequestCheck = now + 0.4f;
-            bool startFast = File.Exists(StartFastRequest);
-            if (startFast || File.Exists(StartRequest) || File.Exists(LegacyStartRequest))
+            if (TakeStart())
             {
-                if (startFast)
-                {
-                    System.DateTime fastTime = File.GetLastWriteTimeUtc(StartFastRequest);
-                    startFast = fastTime >= File.GetLastWriteTimeUtc(StartRequest) &&
-                        fastTime >= File.GetLastWriteTimeUtc(LegacyStartRequest);
-                }
-                ClearStarts();
                 if (File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
-                SetAutoplayMode(startFast ? AutoplayMode.Fast : AutoplayMode.Standard);
-                Logger.LogInfo("Autoplay start received via launcher.");
+                SetAutoplay(true, "launcher");
             }
         }
         return true;
     }
 
-    private void InvalidateAnalysis()
-    {
-        solver.Cancel();
-        pendingDepth = 0;
-        analysisMode = AutoplayMode.Off;
-        analysis = null;
-    }
-
     private void OnApplicationQuit()
     {
         quitting = true;
-        SetAutoplayMode(AutoplayMode.Off);
+        SetAutoplay(false, "quit");
     }
 
-    private void SetAutoplayMode(AutoplayMode mode)
+    private void SetAutoplay(bool enabled, string source)
     {
-        bool changed = autoplayMode != mode;
-        if (!changed && mode != AutoplayMode.Off) return;
-        if (changed && autoplayMode == AutoplayMode.Off)
+        bool changed = autoplay != enabled;
+        if (!changed && enabled) return;
+        if (enabled)
         {
             previousRunInBackground = Application.runInBackground;
             Application.runInBackground = true;
         }
-        else if (changed && mode == AutoplayMode.Off)
+        else if (changed)
         {
             Application.runInBackground = previousRunInBackground;
         }
-        InvalidateAnalysis();
+        solver.Cancel();
         queuedTileTurn = null;
+        pendingActionSource = null;
         pendingGroundPotion = null;
         groundPotionDeadline = 0f;
         nextAutomaticAction = 0f;
-        autoplayMode = mode;
-        if (!changed) return;
-        string status = mode == AutoplayMode.Off ? "paused" :
-            (mode == AutoplayMode.Fast ? "ON (fast launcher, depth " + FastDepth + ", up to 800 routes, CUDA)" :
-                "ON (F9 CUDA, target of about 5,000 route attempts normally or 50,000 total in danger, up to 24 turns)");
-        Logger.LogInfo("Continuous AI " + status + ". F9 toggles combat automation.");
+        autoplay = enabled;
+        if (changed) Logger.LogInfo("Continuous AI " + (enabled ? "ON" : "paused") + " via " + source + ".");
     }
 
     private void AdvanceContinuousPlay()
     {
         float now = Time.realtimeSinceStartup;
-        if (autoplayMode == AutoplayMode.Off || now < nextAutomaticAction || solver.Busy || pendingDepth != 0) return;
-        // Only gate the automatic request. If the game drops its one-update
-        // signal without triggering a turn, recheck the actual board on frame +2.
+        if (!autoplay || now < nextAutomaticAction || solver.Busy) return;
+        // Recheck the board after the deferred turn has had a frame to start.
         if (queuedTileTurn == turn && unchecked((uint)(Time.frameCount - queuedTileFrame)) <= 1u) return;
+        if (queuedTileTurn.HasValue) pendingActionSource = null;
         queuedTileTurn = null;
         CombatManager combat = CombatManager.Instance;
         bool resolving = Time.timeScale != 0f && combat != null && combat.CombatInProgress && combat.TurnInProgress;
         nextAutomaticAction = now + (resolving ? 0.05f : 0.35f);
         if (resolving) return;
-        // All room and map interactions belong to the player, including
-        // single exits and skip buttons. PlayDepth rechecks combat at execution.
-        if (Time.timeScale == 0f || WhyHeroCannotAct() != null) return;
-        PlayDepth(autoplayMode == AutoplayMode.Fast ? FastDepth : StandardDepth);
+        // Leave room and map choices to the player.
+        if (!ReadyForCommand()) return;
+        StartAnalysis();
     }
 }

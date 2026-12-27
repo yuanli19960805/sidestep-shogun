@@ -7,6 +7,9 @@
 #define __syncthreads()
 #define __popc __builtin_popcount
 #define __ffs __builtin_ffs
+#define __expf __builtin_expf
+#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
+static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
 template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
@@ -169,13 +172,13 @@ static int baru_wall() {
         for(int n=0;n<2;++n) {
             p.defs[1].kind=n ? SMOKE : TILE_SWAP;
             copy=b; ev={};
-            fire_one(p,copy,0,{1,0,-1,PLAIN},false,ev);
+            fire_one(p,copy,0,{1,0,-1,PLAIN},false,ev,h.cell);
             CHECK(copy.invalid && copy.units[0].cell==h.cell);
         }
         // Attacking the wall is still possible.
         p.defs[1].kind=DIRECT;
         copy=b; ev={};
-        fire_one(p,copy,0,{1,1,-1,PLAIN},false,ev);
+        fire_one(p,copy,0,{1,1,-1,PLAIN},false,ev,h.cell);
         CHECK(!copy.invalid && copy.units[1].hp<wall.hp);
         boss.kind=WARDEN; CHECK(can_step(b,dir)); boss.kind=BARU;
         boss.hp=0; CHECK(can_step(b,dir)); boss.hp=10;
@@ -210,6 +213,14 @@ static int effort_ties() {
     CHECK(m_prefer(v,u) && !m_prefer(u,v));
     v.length=3; CHECK(m_prefer(u,v));
     u.shields=1; CHECK(m_prefer(v,u));
+    u.turns=u.length=4; u.equips=2;
+    v.turns=v.uses=1; v.length=2;
+    CHECK(m_prefer(u,v) && !m_prefer(v,u));
+    static Output out;
+    a.shield_breaks=1; a.turns=a.length=4;
+    b.turns=b.length=1; b.potion=COOL; b.trade=1;
+    out.best=a; CHECK(!m_promote(out,v,b));
+    out.best=b; CHECK(m_promote(out,u,a));
     g.edge[0]={}; g.edge[0].count=1; g.arc[0]={}; g.arc[0].dst=M_WON;
     g.edge[0].move.kind=LOAD;
     MValue load=m_and(g,0,0);

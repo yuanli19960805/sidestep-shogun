@@ -16,8 +16,7 @@ internal sealed class SolverProcessJob : SafeHandleZeroOrMinusOneIsInvalid
 
     public static SolverProcessJob Create()
     {
-        // Keep a non-inheritable handle in the game. When the game exits, Windows closes it
-        // and terminates the worker, including its GPU context.
+        // Keep the handle private so game exit closes the job and stops its worker.
         IntPtr handle = CreateJobObject(IntPtr.Zero, null);
         if (handle == IntPtr.Zero)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the AI's process job.");

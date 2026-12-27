@@ -76,15 +76,119 @@ def cornered_monk(hp=1):
     return row
 
 
+def exposed(shield):
+    """The attack lands while the hero loads the only tile."""
+    row = basic()
+    row.update(cells=2, turn=3, wave=None)
+    row["hero"].update(cell=0, queue=[], shield=shield,
+                       special=dict(name="NoSpecialMove", cooldown=0, charge=0, enabled=False))
+    tile = row["tiles"][0]
+    tile.update(where="HandTileContainer")
+    row["enemies"][0].update(cell=1, action="Attack", queue=[dict(tile["attack"])],
+                             memory=dict(firstTurn=False))
+    return row
+
+
 def auto(row):
     device = solver.get_search()
     device.history = solver.CombatHistory()
-    device._speed = 100
     response = solver.answer(row)
     if response.startswith("ERROR"):
         raise AssertionError(response.splitlines()[0])
     info = json.loads(next(s[9:] for s in response.splitlines() if s.startswith("ANALYSIS ")))
-    return info["depths"][str(F9_DEPTH)][0], info["forecasts"]
+    if set(info["depths"]) != {str(F9_DEPTH)} or info["autoplayMode"] != "standard":
+        raise AssertionError("Unexpected F9 response")
+    best, stats = info["depths"][str(F9_DEPTH)][0], info["forecasts"]
+    zero = best["modeledUnhurtWin"] and not best["uses"]
+    if best["zeroUseUnhurtWin"] != ("found" if zero else "notFound"):
+        raise AssertionError(best)
+    if zero and (best["potion"] or best["consumablePlan"] or "\nPOTION " in response):
+        raise AssertionError("Item dispatched on a zero-use win")
+    h, extra = stats["hybrid"], stats["extraSearch"]
+    hw = h["hardware"]
+    unit = device.route_unit
+    blocks = min(device.active_blocks.values(), default=None)
+    if (hw["smCount"], hw["blocksPerSM"], hw["blockThreads"], hw["scratchSlots"], hw["routeUnit"]) != (
+            device.sm_count, blocks, solver.BLOCK_THREADS, device.slots, unit):
+        raise AssertionError(hw)
+    limit, attempts = stats["targetTotal"], stats["routeAttempts"]
+    if not (unit == solver.hardware_unit(device.sm_count, tuple(device.active_blocks.values()), device.slots)
+            and hw["maxUnits"] in (1, 2, 8) and limit == h["routeLimit"] == unit * hw["maxUnits"]
+            and hw["mode"] == ("danger" if hw["maxUnits"] == 8 else "normal")
+            and extra["baselineBudget"] in (unit, 2 * unit) and extra["baselineBudget"] <= limit
+            and 0 < extra["baselineAttempts"] <= extra["baselineBudget"]
+            and extra["baselineAttempts"] <= attempts <= limit
+            and stats["budgetUnused"] == limit - attempts
+            and attempts == sum(stage["evaluated"] for stage in stats["stages"])):
+        raise AssertionError((hw, extra, stats["stages"], attempts, limit))
+    return best, stats
+
+
+@unittest.skipIf(solver is None, "Run this file directly with a runtime directory")
+class Host(unittest.TestCase):
+    def test_storage_and_occupancy(self):
+        gib = 1 << 30
+        self.assertEqual((solver.NORMAL_UNITS, solver.DANGER_UNITS), (2, 8))
+        for sms, total, free, slots in ((8, 8, 6, 4096), (24, 8, 6, 8192), (64, 8, 6, 16384),
+                                        (128, 24, 20, 32768), (128, 24, 1, 8192), (128, 2, 2, 8192)):
+            with self.subTest(sms=sms, total=total, free=free):
+                self.assertEqual(solver.storage_slots(sms, total * gib, free * gib), slots)
+                fields = dict(solver.output_layout(slots)._fields_)
+                self.assertEqual(fields["plans"]._length_, 8 * slots)
+        for bad in (2048, 6144, 65536):
+            with self.assertRaises(ValueError):
+                solver.output_layout(bad)
+        self.assertEqual(solver.hardware_unit(20, (4, 3, 6), 8192), 20 * 3 * 64)
+        self.assertEqual(solver.hardware_unit(20, (), 8192), 20 * 4 * 64)
+        self.assertEqual(solver.hardware_unit(20, (0, 3), 8192), 20 * 4 * 64)
+        self.assertEqual(solver.hardware_unit(40, (8, 6), 8192), 8192)
+
+    def test_saved_win_survives_item_override(self):
+        for code, name in enumerate(solver.POTION[1:], 1):
+            with self.subTest(potion=name):
+                report = solver.SearchReport()
+                saved, other = report.certified, report.best
+                saved.complete = saved.alive = other.complete = other.alive = 1
+                saved.length = saved.turns = 4
+                saved.shield_breaks = 1
+                other.length = other.turns = other.uses = other.trade = 1
+                other.potion = code
+                self.assertTrue(solver.zero_item_finish(report))
+                self.assertFalse(solver.zero_item_finish(report, shields_ok=False))
+                winner = solver.guard_decision(report)
+                self.assertEqual((winner.turns, winner.shield_breaks, winner.uses), (4, 1, 0))
+                self.assertEqual(winner.consumables(), [])
+                self.assertEqual(report.runner.potion, code)
+
+    def test_unconfirmed_and_inconsistent_finishes(self):
+        report = solver.SearchReport()
+        plan = report.best
+        plan.complete = plan.alive = plan.turns = 1
+        plan.length = 2
+        for field in ("sampled_events", "reply_partial", "hits", "revived", "lost"):
+            with self.subTest(field=field):
+                setattr(plan, field, 1)
+                self.assertFalse(solver.zero_item_finish(report))
+                setattr(plan, field, 0)
+        plan.split = plan.samples = 1
+        plan.span = 2
+        self.assertFalse(solver.zero_item_finish(report))
+        plan.samples = 2
+        self.assertTrue(solver.zero_item_finish(report))
+        plan.before[1] = 1
+        with self.assertRaises(solver.CudaUnavailable):
+            solver.guard_decision(report)
+
+    def test_f9_only(self):
+        row = basic()
+        self.assertEqual(F9_DEPTH, solver.STANDARD_DEPTH)
+        del row["autoDepth"]
+        requests = [row] + [dict(row, autoDepth=n) for n in (True, 1, 2, 3, 4, 8, 10, 16, str(F9_DEPTH))]
+        requests += [dict(basic(), autoMode=mode) for mode in ("fast", "normal")]
+        requests.append(dict(basic(), autoplayBackend="cpu"))
+        for request in requests:
+            with self.subTest(depth=request.get("autoDepth"), mode=request.get("autoMode")):
+                self.assertIn("ERROR CUDA paused: expected a standard F9 combat request", solver.answer(request))
 
 
 @unittest.skipIf(solver is None, "Run this file directly with a runtime directory")
@@ -143,14 +247,26 @@ class Device(unittest.TestCase):
                 self.assertEqual((best["turns"], best["hits"], best["hpLost"]), (0, 0, 0))
                 self.assertEqual(stats["hybrid"]["unthinnedPaidTurns"], 0)
 
-    def test_controlled_budget_and_feedback(self):
-        _, stats = auto(basic())
-        self.assertLess(stats["targetTotal"], solver.PLAN_CAPACITY)
-        self.assertLessEqual(stats["routeAttempts"], stats["targetTotal"])
-        h = stats["hybrid"]
-        self.assertEqual(h["feedbackPercent"], 100)
-        self.assertEqual(h["suffixSeeds"], 0)
-        self.assertLessEqual(h["unthinnedPaidTurns"], h["deepestPaidTurn"])
+    def test_adaptive_budget(self):
+        for units, row in ((1, basic()), (2, exposed(True)), (8, exposed(False))):
+            with self.subTest(units=units):
+                best, stats = auto(row)
+                h = stats["hybrid"]
+                self.assertEqual(h["hardware"]["maxUnits"], units)
+                self.assertEqual(h["suffixSeeds"], 0)
+                self.assertLessEqual(h["unthinnedPaidTurns"], h["deepestPaidTurn"])
+                self.assertEqual(best["zeroUseUnhurtWin"], "notFound" if units == 8 else "found")
+                self.assertEqual(best["firstHits"], int(units == 8))
+                self.assertEqual(best["firstShieldBreaks"], int(units == 2))
+
+    def test_no_item_to_save_shield_or_free_slot(self):
+        row = exposed(True)
+        row.update(potions=["MassIce", "Edamame", "MassCurse"], potionCount=3,
+                   groundItems=[dict(name="Shield", cell=0)])
+        best, _ = auto(row)
+        self.assertEqual(best["zeroUseUnhurtWin"], "found", best)
+        self.assertEqual((best["firstShieldBreaks"], best["uses"]), (1, 0))
+        self.assertFalse(best["freedSlotForUpgrade"])
 
     def test_choose_adapter(self):
         devices = [(0, 0, "older", 61, 3000), (1, 1, "newer", 86, 12000), (2, 2, "other", 170, 24000)]
@@ -200,7 +316,7 @@ class Device(unittest.TestCase):
         self.assertEqual(best["firstShieldBreaks"], 1)
         self.assertGreater(stats["routeAttempts"], 0)
         self.assertLessEqual(stats["routeAttempts"], stats["targetTotal"])
-        self.assertLessEqual(stats["targetTotal"], solver.PLAN_CAPACITY)
+        self.assertLessEqual(stats["targetTotal"], 8 * device.route_unit)
         self.assertTrue(stats["hybrid"])
 
     def test_runtime_switch(self):
@@ -248,14 +364,6 @@ class Device(unittest.TestCase):
                 self.assertEqual(best["hpLost"], 0)
                 self.assertEqual(stats["mirror"]["status"], "proven")
                 self.assertEqual(stats["mirror"]["worstPaid"], paid)
-
-    def test_manual_depths(self):
-        row = basic()
-        del row["autoDepth"]
-        reply = solver.answer(row)
-        for depth in range(1, 5):
-            self.assertIn(f"BEST {depth} Attack", reply, reply[:170])
-
 
 if __name__ == "__main__":
     unittest.main()

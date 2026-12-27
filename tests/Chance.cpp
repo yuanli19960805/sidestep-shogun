@@ -7,6 +7,9 @@
 #define __syncthreads()
 #define __popc __builtin_popcount
 #define __ffs __builtin_ffs
+#define __expf __builtin_expf
+#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
+static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
 template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
@@ -61,6 +64,19 @@ static int copies() {
                 CHECK((long long)weights[k]*den1*(two?den2:1)==(long long)sum*first*(two?second:1));
             }
         }
+    }
+    // Only the queued slot is excluded, even if two tiles share an ID.
+    Board hand={};
+    hand.tiles_count=3; hand.queued=1; hand.queue[0]=1;
+    hand.tiles[0].shot.id=hand.tiles[1].shot.id=1;
+    hand.tiles[2].shot.id=3; x.last_sato_tile=-1;
+    CHECK(sato_hand(x,hand)==5u);
+    for (int k=0;k<4;++k) {
+        Board b=hand; b.scenario=k;
+        Unit boss={}; boss.kind=SATO; boss.flags=CORRUPTED;
+        sato_copy(x,b,boss);
+        CHECK(boss.count==2 && b.chance_span==4);
+        CHECK(boss.queue[0].id==1+2*(k%2) && boss.queue[1].id==1+2*(k/2));
     }
     return 0;
 }

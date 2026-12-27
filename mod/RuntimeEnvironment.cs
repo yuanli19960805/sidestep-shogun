@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// UMM is optional. No references to private player data or mod-specific DLLs.
+// Detect Unity Mod Manager without a hard dependency.
 using System;
 using System.Collections;
 using System.Reflection;
@@ -36,7 +36,7 @@ public partial class StateLoggerPlugin
             {
                 Assembly dll = Read(mod, "Assembly") as Assembly ?? Read(mod, "assembly") as Assembly;
                 if (dll != null) return dll;
-                // Some UMM versions only expose the module through these hooks.
+                // Some versions expose the assembly only through callbacks.
                 Delegate hook = Read(mod, "OnUnload") as Delegate ?? Read(mod, "OnUpdate") as Delegate
                     ?? Read(mod, "OnToggle") as Delegate;
                 return hook == null ? null : hook.Method.Module.Assembly;

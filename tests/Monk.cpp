@@ -7,6 +7,9 @@
 #define __syncthreads()
 #define __popc __builtin_popcount
 #define __ffs __builtin_ffs
+#define __expf __builtin_expf
+#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
+static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
 template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
@@ -74,7 +77,9 @@ static int chain(int hp) {
             return 0;
         }
         Events ev={};
-        step(p,b,flip,ev); record_move(line,b,flip,ev,MAIN_LIMIT,true);
+        int equips=move_equips(b,flip);
+        CHECK(!equips);
+        step(p,b,flip,ev); record_move(line,b,flip,ev,MAIN_LIMIT,true,equips);
         CHECK(!line.turns && !line.hits && !line.lost && b.free_flip_used);
         CHECK(b.units[0].curse==(i!=0));
         if (!i) {

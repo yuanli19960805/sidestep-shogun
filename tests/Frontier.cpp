@@ -7,6 +7,9 @@
 #define __syncthreads()
 #define __popc __builtin_popcount
 #define __ffs __builtin_ffs
+#define __expf __builtin_expf
+#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
+static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
 template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
@@ -123,10 +126,11 @@ static int explore(const Input& p,int horizon,int mode,Search& result) {
                 Board b=from[i].board;
                 Plan r=from[i].plan;
                 if (pick.selected) CHECK(take_sequence(p,b,r,pick.selected));
+                int equips=move_equips(b,pick.move);
                 Events e={}; step(p,b,pick.move,e); ++result.examined;
                 if (!acceptable(b,pick.move,e)) continue;
                 CHECK(!b.unknown && !b.chance_count && !b.invalid);
-                record_move(r,b,pick.move,e,horizon,true);
+                record_move(r,b,pick.move,e,horizon,true,equips);
                 if (finished(b) || r.turns==horizon) {
                     close_plan(r,b,horizon);
                     CHECK(r.length);
@@ -276,8 +280,36 @@ static int deadlines() {
     CHECK(out.best.root==0 && out.hybrid.stalled_guard==4);
     return 0;
 }
+static int budgets() {
+    Request q={}; q.data.board.units[0].hp=5;
+    work.firsts=work.pairs=1; work.repeat=work.combos=0;
+    out.extra={}; out.roots_truncated=0;
+    for (int unit=ROUTES/4;unit<=ROUTES;unit*=2) {
+        q.adaptive=1; q.budget=work.limit=unit;
+        out.best=candidate(0,1); out.best.complete=out.best.clear=1;
+        CHECK(adaptive_target(q,work,out)==unit);
+        out.best.shield_breaks=1;
+        CHECK(adaptive_target(q,work,out)==2*unit);
+        out.best.shield_breaks=0; out.best.uses=1;
+        CHECK(adaptive_target(q,work,out)==8*unit);
+        out.best.uses=0; out.best.hits=out.best.lost=1;
+        CHECK(adaptive_target(q,work,out)==8*unit);
+        q.adaptive=0;
+        CHECK(adaptive_target(q,work,out)==unit);
+    }
+    // The second wave must fill exactly the gaps in the first wave.
+    for (int n=2;n<=32;++n) for (int k=1;k<n;++k) {
+        bool seen[32]={};
+        for (int i=0;i<n;++i) {
+            int j=i<k ? pair_slot(i,k,n,0) : pair_slot(i-k,n-k,n,k);
+            CHECK(j>=0 && j<n && !seen[j]);
+            seen[j]=true;
+        }
+    }
+    return 0;
+}
 int main() {
-    if (guards() || searches() || primary_duel() || deadlines()) return 1;
+    if (guards() || searches() || primary_duel() || deadlines() || budgets()) return 1;
     printf("Frontier tests passed\n");
     return 0;
 }

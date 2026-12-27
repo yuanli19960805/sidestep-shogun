@@ -7,6 +7,9 @@
 #define __syncthreads()
 #define __popc __builtin_popcount
 #define __ffs __builtin_ffs
+#define __expf __builtin_expf
+#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
+static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
 template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
@@ -110,7 +113,7 @@ static void collision(int facing,int id) {
     h.facing=facing;
     raise_card(p,0,id,e);
     // The other agent recoils into the hero from the left.
-    recoil(p,b,1,1,1,e);
+    recoil(p,b,1,1,e);
     bool front=facing<0;
     CHECK(h.hp==(front?6:5) && bool(h.guard)==!front);
     CHECK(!f.ice && f.hp==(front && id==TONFA_ID?3:5));
@@ -119,7 +122,7 @@ static void collision_source() {
     // The hero recoils into an enemy behind. Karma targets that enemy.
     Input p=board(); Board& b=p.board; Unit& h=b.units[0]; Unit& f=b.units[1]; Events e={};
     p.karma=1;
-    recoil(p,b,0,0,-1,e);
+    recoil(p,b,0,-1,e);
     CHECK(h.hp==5 && f.hp==4);
     // The obstacle dies from the first half of a two-body collision.
     // Its cell still determines the side of the return hit.
@@ -129,7 +132,7 @@ static void collision_source() {
         z.units[1].hp=1;
         e={};
         raise_card(q,0,id,e);
-        recoil(q,z,0,0,-1,e);
+        recoil(q,z,0,-1,e);
         CHECK(z.units[1].hp==0 && z.units[0].hp==6 && !z.units[0].guard);
     }
 }

@@ -1,4 +1,4 @@
-"""One private length-prefixed stdio channel per game. No listening sockets."""
+"""Length-prefixed worker protocol over standard input and output."""
 import json
 import struct
 import sys
@@ -15,7 +15,7 @@ sys.path.insert(0, str(BASE))
 
 
 def report_progress():
-    """Called synchronously after completed search batches, never by a timer."""
+    """Report completed work to the current request."""
     writer = getattr(_request, "writer", None)
     if writer is None:
         return
@@ -71,19 +71,16 @@ def exchange(reader, writer, compute):
 
 
 def main():
-    # Load the GPU libraries lazily, after the parent assigns our Windows job.
+    # Defer CUDA initialization until the parent assigns the worker to its job.
     def solve(row):
         from cuda_backend import answer
         return answer(row)
-    if sys.argv[1:] == ["--stdio"]:
-        exchange(sys.stdin.buffer, sys.stdout.buffer, solve)
-    elif sys.argv[1:] == ["--one"]:
-        print(solve(json.load(sys.stdin)))
-    else:
-        raise SystemExit("Use --stdio or --one")
+    if sys.argv[1:] != ["--stdio"]:
+        raise SystemExit("Start the worker through the game.")
+    exchange(sys.stdin.buffer, sys.stdout.buffer, solve)
 
 
 if __name__ == "__main__":
-    # A lazily imported solver must see the same request-local progress writer.
+    # Share the same progress writer across imports.
     sys.modules["sidestep_worker"] = sys.modules[__name__]
     main()

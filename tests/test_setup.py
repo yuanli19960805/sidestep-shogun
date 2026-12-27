@@ -20,7 +20,7 @@ import detect
 import probe
 import replay
 import sidestep_worker
-from sources import BRIDGE, Cache, REPO, RUNTIME, file_hash, render
+from sources import BRIDGE, LOCAL_SOURCES, Cache, REPO, RUNTIME, file_hash, render
 
 
 def put(root, name, data=b"fake"):
@@ -118,6 +118,14 @@ class Package(unittest.TestCase):
                 self.assertRegex(recipe["sha256"], r"^[a-f0-9]{64}$")
                 self.assertRegex(recipe["result"], r"^[a-f0-9]{64}$")
         self.assertFalse((REPO / "solver/cuda-toolkit.path").exists())
+
+    def test_runtime_inventory(self):
+        sources = {file.relative_to(REPO).as_posix() for folder in ("mod", "solver")
+                   for file in (REPO / folder).iterdir() if file.suffix in (".cs", ".cu", ".py")}
+        self.assertEqual(sources, LOCAL_SOURCES)
+        self.assertTrue(BRIDGE.isdisjoint(LOCAL_SOURCES))
+        self.assertIn("solver/evaluator.py", BRIDGE)
+        self.assertEqual(deploy.SOLVER_FILES, {Path(s).name for s in sources | BRIDGE if s.startswith("solver/")})
 
     def test_adaptive_probe(self):
         self.assertEqual(probe.CUDA_VERSION, "CUDA " + deploy.RELEASE)
@@ -303,6 +311,31 @@ class Fixture(unittest.TestCase):
     def test_upgrade_v10_receipt(self):
         self.check_upgrade_from("10.0.0")
 
+    def test_upgrade_v10_patch_receipt(self):
+        self.check_upgrade_from("10.0.1")
+
+    def test_reuse_matching_runtime_kernel_only_on_reinstall(self):
+        image = RUNTIME + "/solver/cuda_search_sm80-222222222222.cubin"
+        path = put(self.game, image, b"compiled image")
+        put(self.stage, image, b"compiled image")
+        before = capture(self.game)
+        with self.assertRaises(RuntimeError):
+            deploy.install(self.game, self.stage)
+        self.assertEqual(capture(self.game), before)
+        (self.stage / image).unlink()
+        deploy.install(self.game, self.stage)
+        put(self.stage, image, b"compiled image")
+        deploy.install(self.game, self.stage)
+        self.assertNotIn(image, deploy.receipt(self.game))
+        self.assertEqual(path.read_bytes(), b"compiled image")
+        put(self.stage, image, b"different image")
+        current = capture(self.game)
+        with self.assertRaises(RuntimeError):
+            deploy.install(self.game, self.stage, True)
+        self.assertEqual(capture(self.game), current)
+        deploy.remove(self.game)
+        self.assertEqual(capture(self.game), before)
+
     def check_upgrade_from(self, previous):
         before = capture(self.game)
         deploy.install(self.game, self.stage)
@@ -480,8 +513,11 @@ class Fixture(unittest.TestCase):
 
     def test_no_second_hotkey(self):
         for cs in (REPO / "mod").glob("*.cs"):
-            self.assertNotIn("Key.F" + "10", cs.read_text(encoding="utf-8"))
-        self.assertIn("Key.F9", (REPO / "mod/ContinuousPlay.cs").read_text(encoding="utf-8"))
+            self.assertNotRegex(cs.read_text(encoding="utf-8"), r"\bKey\.F(?!9\b)\d+\b")
+        controls = (REPO / "mod/ContinuousPlay.cs").read_text(encoding="utf-8")
+        self.assertIn("Key.F9", controls)
+        self.assertIn('"start-cuda.request"', controls)
+        self.assertNotIn('"start.request"', controls)
 
 
 if __name__ == "__main__":

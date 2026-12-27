@@ -7,6 +7,9 @@
 #define __syncthreads()
 #define __popc __builtin_popcount
 #define __ffs __builtin_ffs
+#define __expf __builtin_expf
+#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
+static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
 struct Dim { int x; };
 static Dim blockIdx={0},threadIdx={0},blockDim={1};
 template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
@@ -187,6 +190,37 @@ static int big_bags() {
     return 0;
 }
 
+static int conserve() {
+    // A quicker win can save a shield and replace a spent item in a full bag.
+    Plan slow={};
+    slow.complete=slow.clear=slow.alive=slow.shield_breaks=1;
+    slow.turns=slow.length=4;
+    Plan fast=slow;
+    fast.shield_breaks=0; fast.turns=fast.length=fast.uses=1;
+    fast.potion=COOL; fast.trade=fast.collected=fast.stock_gain=1;
+    CHECK(clean_win(slow) && clean_win(fast));
+    CHECK(compare_plan(slow,fast,false)>0 && compare_plan(fast,slow,true)<0);
+    CHECK(rescue_better(slow,fast,0) && !rescue_better(fast,slow,1));
+    CHECK(scout_better(slow,fast,1) && !scout_better(fast,slow,1));
+    CHECK(should_replace(work,out.extra,slow,fast) && !should_replace(work,out.extra,fast,slow));
+    CHECK(supplemental_better(slow,fast,out) && !supplemental_better(fast,slow,out));
+
+    // An incomplete reveal cannot lock in the zero-item route.
+    slow.split=slow.samples=1; slow.span=2;
+    out.certified={}; retain_win(out,slow);
+    CHECK(!out.certified.length && compare_plan(fast,slow,false)>0);
+    slow.samples=2;
+    retain_win(out,slow); retain_win(out,fast);
+    out.best=fast; guard_win(out);
+    CHECK(clean_win(out.best) && !out.best.uses && out.best.shield_breaks==1);
+    out.best=fast; out.best.lost=out.best.hits=1;
+    out.dice_checked=out.dice_outcomes=2;
+    out.dice_baseline=DEATH_RISK; out.dice_worst=0;
+    choose_dice(&out);
+    CHECK(clean_win(out.best) && !out.best.uses && !out.best.potion && out.best.turns==4);
+    return 0;
+}
+
 int main() {
     if (big_bags()) return 1;
     if (test(false) || test(true)) return 1;
@@ -196,6 +230,7 @@ int main() {
     p.board.stock[MASS_CURSE]=p.board.stock[SHIELD]=0;
     Exact ordinary={p}; ordinary.search(p.board,0);
     CHECK(!ordinary.unsupported && ordinary.wins>0);
+    if (conserve()) return 1;
     printf("Three-potion regression passed\n");
     return 0;
 }

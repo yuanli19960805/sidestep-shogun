@@ -3,7 +3,7 @@
   "files": {
     "mod/Decisions.cs": {
       "sha256": "d1594f581f19918474d48a96ec1db85218fc65396c986fcc933ed650d4e6bae2",
-      "result": "12d4d592defbbf1eaec3825d7c1190342e0e69490e794670cd05848e361bd3f4",
+      "result": "b59c3b3f16a76a959da01190f2bb35ec33f429fc5b642ec0f81106299d29d6f4",
       "edits": [
         [
           19,
@@ -13,25 +13,15 @@
               [
                 19,
                 0,
-                11
+                7
               ],
-              "a non-attack mov",
+              "Q",
               [
                 19,
-                18,
-                19
-              ],
-              "return",
-              [
-                19,
-                46,
-                14
-              ],
-              [
-                19,
-                78,
+                22,
                 15
-              ]
+              ],
+              "return before a non-attack move, or null."
             ]
           ]
         ]
@@ -39,7 +29,7 @@
     },
     "mod/SolverBridge.cs": {
       "sha256": "257547961cd5c693fa8430067c484d6b6bf1e394361b8b52555df9a48151cec0",
-      "result": "e1d3d5ff7e332f2ce55e2151c42593138c935f725bd061759553347b582f1b11",
+      "result": "a509748e1b4ae50f5d9625ecbdf7d7267a96e1693b116322afa0ff9bcbd4fd76",
       "edits": [
         [
           1,
@@ -49,49 +39,55 @@
           ]
         ],
         [
+          6,
+          2,
+          []
+        ],
+        [
           9,
           0,
           [
-            "using System.IO;",
-            "using System.Text;"
+            "using System.IO;"
           ]
+        ],
+        [
+          13,
+          1,
+          []
         ],
         [
           19,
           1,
           [
-            [
-              [
-                19,
-                0,
-                11
-              ],
-              "a non-attack move:",
-              [
-                19,
-                24,
-                17
-              ],
-              "return",
-              [
-                19,
-                50,
-                44
-              ]
-            ]
+            "    // Deck indices to return to hand before a non-attack move, or null."
           ]
         ],
         [
+          27,
+          1,
+          []
+        ],
+        [
           30,
-          0,
+          2,
           [
-            "    public bool FastAutoplay;"
+            "    public BestMove Best;",
+            "    // After using a potion, request a fresh board before moving."
           ]
         ],
         [
           38,
           4,
           [
+            [
+              "    internal",
+              [
+                39,
+                11,
+                7
+              ],
+              "int StandardDepth = 12;"
+            ],
             "    private static readonly string AutoplayDirectory = Path.Combine(BepInEx.Paths.BepInExRootPath, \"sidestep\", \"runtime\");"
           ]
         ],
@@ -152,36 +148,8 @@
         ],
         [
           54,
-          2,
+          4,
           [
-            [
-              "        Start",
-              [
-                55,
-                51,
-                25
-              ],
-              ", false);"
-            ],
-            [
-              50,
-              0,
-              5
-            ],
-            "",
-            [
-              [
-                52,
-                0,
-                57
-              ],
-              ", bool standardAutoplay)"
-            ],
-            [
-              48,
-              0,
-              5
-            ],
             "        object request = new object();",
             [
               [
@@ -189,20 +157,81 @@
                 0,
                 22
               ],
-              "active = request; }"
+              "active = request;",
+              [
+                66,
+                11,
+                17
+              ],
+              " }"
             ],
             [
+              74,
+              0,
+              11
+            ],
+            [
+              64,
+              0,
+              9
+            ],
+            [
+              "    ",
               [
                 55,
                 0,
                 76
               ],
-              ", request, standardAutoplay",
+              ", request",
               [
                 55,
                 76,
                 6
               ]
+            ],
+            [
+              "            ",
+              [
+                56,
+                8,
+                27
+              ],
+              ""
+            ],
+            [
+              "            ",
+              [
+                57,
+                8,
+                15
+              ],
+              ""
+            ],
+            [
+              68,
+              0,
+              9
+            ],
+            "        catch",
+            [
+              64,
+              0,
+              9
+            ],
+            [
+              "    ",
+              [
+                54,
+                0,
+                22
+              ],
+              "if (active == request) active = null; }"
+            ],
+            "            throw;",
+            [
+              68,
+              0,
+              9
             ]
           ]
         ],
@@ -216,7 +245,7 @@
                 0,
                 56
               ],
-              ", object request, bool standardAutoplay)"
+              ", object request)"
             ]
           ]
         ],
@@ -245,7 +274,43 @@
                 11,
                 24
               ],
-              "active != request; } }, standardAutoplay));"
+              "active != request; } }));"
+            ],
+            [
+              "            if (",
+              [
+                76,
+                12,
+                6
+              ],
+              ".Error == null &&",
+              [
+                82,
+                7,
+                22
+              ],
+              "!",
+              [
+                82,
+                29,
+                15
+              ],
+              ")"
+            ],
+            "                throw new InvalidDataException(\"CUDA replied to a different position.\");"
+          ]
+        ],
+        [
+          82,
+          1,
+          [
+            [
+              "        if (result.Error != null)",
+              [
+                82,
+                7,
+                38
+              ]
             ]
           ]
         ],
@@ -258,15 +323,233 @@
         ],
         [
           86,
-          38,
+          1,
+          [
+            "            active = null;"
+          ]
+        ],
+        [
+          90,
+          1,
           [
             [
-              "            active",
               [
-                107,
-                25,
+                90,
+                0,
+                19
+              ],
+              "void RequireDepth",
+              [
+                90,
+                36,
                 8
-              ]
+              ],
+              "depth)"
+            ]
+          ]
+        ],
+        [
+          92,
+          6,
+          [
+            [
+              "        if (int.Parse(depth",
+              [
+                142,
+                47,
+                31
+              ],
+              " != StandardDepth)"
+            ],
+            "            throw new InvalidDataException(\"Unexpected CUDA depth.\");",
+            [
+              50,
+              0,
+              5
+            ]
+          ]
+        ],
+        [
+          99,
+          1,
+          [
+            "    // Accept exactly one numeric sequence at the top level.",
+            "    private static int ReadSequence(string json, bool usingPotion)",
+            [
+              48,
+              0,
+              5
+            ],
+            "        const string key = \"\\\"basedOnStateSeq\\\"\";",
+            "        // Check the potion guard only on the selected route in compact JSON.",
+            "        const string selected = \"\\\"depths\\\":{\\\"12\\\":[{\";",
+            "        const string noItems = \"\\\"zeroUseUnhurtWin\\\":\\\"found\\\"\";",
+            "        bool inSelected = false;",
+            "        int seq = -1, level = 0;",
+            "        for (int i = 0; i < json.Length; ++i)"
+          ]
+        ],
+        [
+          101,
+          5,
+          [
+            "            char ch = json[i];",
+            "            if (ch == '{' || ch == '[') ++level;",
+            "            else if (ch == '}' || ch == ']')",
+            [
+              116,
+              0,
+              13
+            ],
+            "                if (level == 4) inSelected = false;",
+            "                if (--level <= 0 && i != json.Length - 1)",
+            "                    throw new InvalidDataException(\"Invalid CUDA analysis.\");",
+            [
+              119,
+              0,
+              13
+            ],
+            "            else if (ch == '\"')",
+            [
+              116,
+              0,
+              13
+            ],
+            "                int start = i;",
+            "                while (++i < json.Length && json[i] != '\"')",
+            "                    if (json[i] == '\\\\') ++i;",
+            "                if (i >= json.Length) throw new InvalidDataException(\"Unterminated CUDA analysis.\");",
+            "                if (usingPotion && level == 1 &&",
+            "                    string.CompareOrdinal(json, start, selected, 0, selected.Length) == 0) inSelected = true;",
+            "                if (inSelected && level == 4 &&",
+            "                    string.CompareOrdinal(json, start, noItems, 0, noItems.Length) == 0)",
+            "                    throw new InvalidDataException(\"Potion conflicts with the selected zero-use win.\");",
+            "                if (level != 1 || i - start + 1 != key.Length ||",
+            "                    string.CompareOrdinal(json, start, key, 0, key.Length) != 0) continue;",
+            "                int j = i + 1;",
+            "                while (j < json.Length && char.IsWhiteSpace(json[j])) ++j;",
+            "                if (j >= json.Length || json[j] != ':') continue;",
+            "                ++j;",
+            "                while (j < json.Length && char.IsWhiteSpace(json[j])) ++j;",
+            "                int digits = j;",
+            "                while (j < json.Length && json[j] >= '0' && json[j] <= '9') ++j;",
+            "                if (seq >= 0 || !int.TryParse(json.Substring(digits, j - digits), NumberStyles.None,",
+            [
+              "                                             ",
+              [
+                142,
+                48,
+                29
+              ],
+              ", out seq))"
+            ],
+            "                    throw new InvalidDataException(\"Invalid CUDA board sequence.\");",
+            "                while (j < json.Length && char.IsWhiteSpace(json[j])) ++j;",
+            "                if (j >= json.Length || (json[j] != ',' && json[j] != '}'))",
+            "                    throw new InvalidDataException(\"Invalid CUDA board sequence.\");",
+            [
+              119,
+              0,
+              13
+            ],
+            [
+              68,
+              0,
+              9
+            ],
+            "        if (level != 0 || seq < 0) throw new InvalidDataException(\"Missing CUDA board sequence.\");",
+            "        return seq;",
+            [
+              50,
+              0,
+              5
+            ]
+          ]
+        ],
+        [
+          107,
+          18,
+          [
+            "    private static void ValidateMove(BestMove move)",
+            [
+              48,
+              0,
+              5
+            ],
+            "        if (move == null) return; // A reroll can require a new observation.",
+            "        bool load = move.Action == \"PlayTile\", edit = move.Action == \"Unqueue\";",
+            "        bool attack = move.Action == \"Attack\";",
+            "        if (!(load || edit || attack || move.Action == \"Wait\" || move.Action == \"MoveLeft\" ||",
+            "              move.Action == \"MoveRight\" || move.Action == \"FlipLeft\" || move.Action == \"FlipRight\") ||",
+            [
+              "            (load ?",
+              [
+                144,
+                15,
+                16
+              ],
+              "< 0 :",
+              [
+                144,
+                15,
+                16
+              ],
+              "!= -1) ||"
+            ],
+            "            (move.AttackOrder != null) != attack ||",
+            [
+              "            (move",
+              [
+                169,
+                78,
+                16
+              ],
+              "!= null && !edit && !load) ||"
+            ],
+            [
+              "            (edit && move",
+              [
+                169,
+                78,
+                17
+              ],
+              "= null))"
+            ],
+            [
+              "            ",
+              [
+                122,
+                39,
+                10
+              ],
+              "InvalidData",
+              [
+                122,
+                49,
+                11
+              ],
+              "Invalid CUDA move.\");"
+            ]
+          ]
+        ],
+        [
+          130,
+          7,
+          [
+            [
+              "        foreach (",
+              [
+                131,
+                8,
+                7
+              ],
+              "line in",
+              [
+                131,
+                21,
+                29
+              ],
+              ".Split('\\n'))"
             ]
           ]
         ],
@@ -274,6 +557,97 @@
           138,
           0,
           [
+            "            if (line == \"REPORT\")",
+            [
+              116,
+              0,
+              13
+            ],
+            [
+              "                if (",
+              [
+                183,
+                16,
+                25
+              ],
+              "= \"unknown\" ||",
+              [
+                179,
+                15,
+                22
+              ],
+              "= null ||"
+            ],
+            [
+              "                    !",
+              [
+                179,
+                16,
+                19
+              ],
+              ".StartsWith(\"{",
+              [
+                138,
+                38,
+                28
+              ],
+              " ||"
+            ],
+            [
+              "                    !",
+              [
+                179,
+                16,
+                19
+              ],
+              ".EndsWith(\"}",
+              [
+                138,
+                38,
+                28
+              ],
+              " ||"
+            ],
+            [
+              "                    (result.Best == null &&",
+              [
+                174,
+                15,
+                16
+              ],
+              "= null))"
+            ],
+            "                    throw new InvalidDataException(\"Incomplete CUDA reply.\");",
+            [
+              "        ",
+              [
+                82,
+                0,
+                31
+              ],
+              "ReadSequence(",
+              [
+                179,
+                16,
+                19
+              ],
+              ", result.Potion != null);"
+            ],
+            "                ValidateMove(result.Best);",
+            [
+              "                ",
+              [
+                67,
+                12,
+                14
+              ],
+              ""
+            ],
+            [
+              119,
+              0,
+              13
+            ],
             [
               [
                 138,
@@ -318,61 +692,330 @@
           ]
         ],
         [
+          141,
+          7,
+          [
+            [
+              "                RequireDepth(",
+              [
+                146,
+                28,
+                6
+              ],
+              "1]);"
+            ],
+            "                if (result.Best != null) throw new InvalidDataException(\"Duplicate CUDA move.\");",
+            [
+              "                result.Best",
+              [
+                141,
+                29,
+                15
+              ],
+              " {"
+            ],
+            [
+              "                    ",
+              [
+                143,
+                21,
+                17
+              ],
+              ","
+            ],
+            [
+              "                    ",
+              [
+                144,
+                21,
+                61
+              ],
+              ","
+            ],
+            [
+              "                    ",
+              [
+                145,
+                21,
+                59
+              ],
+              ","
+            ],
+            [
+              "                    ",
+              [
+                146,
+                21,
+                15
+              ]
+            ],
+            "                };"
+          ]
+        ],
+        [
+          149,
+          1,
+          [
+            [
+              [
+                149,
+                0,
+                72
+              ],
+              " ||"
+            ],
+            [
+              "                     ",
+              [
+                149,
+                21,
+                17
+              ],
+              "REPLACE",
+              [
+                149,
+                43,
+                30
+              ]
+            ]
+          ]
+        ],
+        [
+          152,
+          0,
+          [
+            "                RequireDepth(parts[1]);",
+            "                if (result.Best == null || parts.Length != 3 || result.Best.AttackOrder != null ||",
+            [
+              "                    result.Best",
+              [
+                169,
+                78,
+                16
+              ],
+              "!= null) throw new InvalidDataException(\"Invalid or duplicate CUDA queue edit.\");"
+            ]
+          ]
+        ],
+        [
+          153,
+          1,
+          [
+            [
+              [
+                153,
+                0,
+                17
+              ],
+              "f (",
+              [
+                153,
+                38,
+                14
+              ],
+              " > (parts[0] == \"ORDER\" ? 3 : 1))"
+            ],
+            [
+              "                    throw new InvalidDataException(\"Too many CUDA queue ",
+              [
+                153,
+                38,
+                8
+              ],
+              "\");"
+            ],
+            [
+              [
+                153,
+                0,
+                22
+              ],
+              "slots",
+              [
+                153,
+                27,
+                27
+              ]
+            ]
+          ]
+        ],
+        [
+          156,
+          1,
+          [
+            [
+              "                    slots",
+              [
+                156,
+                25,
+                58
+              ]
+            ],
+            "                    if (slots[i] < 0 || Array.IndexOf(slots, slots[i], 0, i) >= 0)",
+            "                        throw new InvalidDataException(\"Invalid CUDA queue slot.\");"
+          ]
+        ],
+        [
+          158,
+          12,
+          [
+            [
+              [
+                164,
+                0,
+                17
+              ],
+              "f (parts[0] == \"ORDER\") result.Best.AttackOrder = slots;"
+            ],
+            [
+              "                else ",
+              [
+                169,
+                16,
+                11
+              ],
+              [
+                169,
+                78,
+                18
+              ],
+              "slots;"
+            ]
+          ]
+        ],
+        [
+          174,
+          0,
+          [
+            "                if (result.Potion != null) throw new InvalidDataException(\"Duplicate CUDA potion.\");"
+          ]
+        ],
+        [
+          179,
+          0,
+          [
+            [
+              "                if (",
+              [
+                179,
+                16,
+                20
+              ],
+              "!= null) throw new InvalidDataException(\"Duplicate CUDA analysis.\");"
+            ]
+          ]
+        ],
+        [
+          181,
+          1,
+          [
+            [
+              [
+                181,
+                0,
+                46
+              ],
+              "CUDA ",
+              [
+                181,
+                46,
+                29
+              ]
+            ]
+          ]
+        ],
+        [
+          183,
+          0,
+          [
+            [
+              "                if (",
+              [
+                183,
+                16,
+                24
+              ],
+              "!= \"unknown\") throw new InvalidDataException(\"Duplicate CUDA version.\");"
+            ]
+          ]
+        ],
+        [
           185,
           0,
           [
-            "            else if (line == \"MODE FAST\")",
-            [
-              116,
-              0,
-              13
-            ],
-            "                result.FastAutoplay = true;",
-            [
-              119,
-              0,
-              13
-            ]
+            "            else throw new InvalidDataException(\"Unexpected CUDA command.\");"
+          ]
+        ],
+        [
+          186,
+          1,
+          [
+            "        throw new InvalidDataException(\"Missing CUDA report.\");"
           ]
         ]
       ]
     },
     "mod/StateLogger.cs": {
       "sha256": "2bbfec7c96ab0228540428f379a371a47525b5bcce80cf77f499dda6a769f7c7",
-      "result": "7cf7934d2d5c5261622a62a73984b4f46eb8d0a07192c89ea4b6495b1662dcd8",
+      "result": "c7c0b86da4b93bb6aa9452ef1d65a030247b13f4e3839f21c617ae0d36259cd6",
       "edits": [
+        [
+          1,
+          1,
+          [
+            [
+              [
+                1,
+                0,
+                21
+              ],
+              "CUDA",
+              [
+                1,
+                57,
+                10
+              ],
+              "for Shogun Showdown."
+            ]
+          ]
+        ],
+        [
+          3,
+          1,
+          [
+            "// Each line of the combat log contains one JSON record."
+          ]
+        ],
+        [
+          7,
+          1,
+          [
+            [
+              [
+                7,
+                0,
+                26
+              ],
+              " result and",
+              [
+                7,
+                75,
+                10
+              ],
+              [
+                7,
+                87,
+                8
+              ],
+              " for the observed state"
+            ]
+          ]
+        ],
         [
           9,
           3,
           [
-            "// F9 toggles combat automation. Mod manager shortcuts are reserved.",
-            [
-              "// F1-F4",
-              [
-                88,
-                49,
-                19
-              ],
-              "at the requested depth through"
-            ],
-            [
-              "//",
-              [
-                10,
-                42,
-                27
-              ],
-              [
-                10,
-                73,
-                24
-              ],
-              [
-                11,
-                2,
-                33
-              ]
-            ]
+            "// F9 toggles combat automation."
           ]
         ],
         [
@@ -385,7 +1028,7 @@
                 0,
                 75
               ],
-              "33.1\")]"
+              "33.7\")]"
             ],
             [
               [
@@ -401,6 +1044,11 @@
               ]
             ]
           ]
+        ],
+        [
+          33,
+          1,
+          []
         ],
         [
           37,
@@ -460,6 +1108,11 @@
           ]
         ],
         [
+          40,
+          9,
+          []
+        ],
+        [
           59,
           0,
           [
@@ -467,11 +1120,14 @@
           ]
         ],
         [
-          68,
-          0,
-          [
-            "    private AutoplayMode analysisMode;"
-          ]
+          62,
+          1,
+          []
+        ],
+        [
+          64,
+          4,
+          []
         ],
         [
           83,
@@ -494,8 +1150,8 @@
           ]
         ],
         [
-          88,
-          0,
+          87,
+          2,
           [
             [
               [
@@ -503,9 +1159,19 @@
                 0,
                 24
               ],
-              "Combat-only CUDA autoplay. F9 targets about 5,000 route attempts normally or 50,000 total in danger, looking ahead up to 24 turns. Player controls rewards, shops and maps.\");"
+              "F9 toggles combat-only CUDA autoplay",
+              [
+                87,
+                43,
+                28
+              ]
             ]
           ]
+        ],
+        [
+          94,
+          6,
+          []
         ],
         [
           102,
@@ -527,15 +1193,6 @@
               ],
               ""
             ],
-            [
-              "                ",
-              [
-                103,
-                12,
-                13
-              ],
-              ""
-            ],
             "                AdvanceContinuousPlay();",
             [
               308,
@@ -545,49 +1202,133 @@
           ]
         ],
         [
-          138,
+          107,
           0,
           [
-            "        if (RuntimeEnvironment.PanelOpen()) return;"
-          ]
-        ],
-        [
-          169,
-          1,
-          [
+            "            if (autoplay)",
             [
+              300,
+              0,
+              13
+            ],
+            "                try { PauseAutomation(\"automation error\"); }",
+            [
+              "        ",
               [
-                169,
+                105,
                 0,
-                31
+                25
               ],
-              "int depth = 0)"
+              "cleanup) { ReportError(cleanup); }"
+            ],
+            [
+              308,
+              0,
+              13
             ]
           ]
         ],
         [
-          174,
-          0,
+          134,
+          3,
           [
             [
-              "        analysisMode = IsAutop",
               [
-                206,
-                31,
+                136,
+                0,
+                17
+              ],
+              "IgnoreStep(string why)"
+            ]
+          ]
+        ],
+        [
+          138,
+          8,
+          [
+            [
+              [
+                150,
+                0,
+                34
+              ],
+              "Step",
+              [
+                150,
+                37,
+                42
+              ]
+            ]
+          ]
+        ],
+        [
+          148,
+          1,
+          [
+            [
+              [
+                148,
+                0,
+                12
+              ],
+              "bool ReadyForCommand()"
+            ]
+          ]
+        ],
+        [
+          150,
+          17,
+          [
+            [
+              "        if (!autoplay || Time.timeScale == 0f ||",
+              [
+                155,
+                24,
+                19
+              ],
+              " != null) return false;"
+            ],
+            [
+              "        if (!AwaitingGroundPotion())",
+              [
+                164,
+                11,
+                7
+              ],
+              " true;"
+            ],
+            "        nextAutomaticAction = Time.realtimeSinceStartup + 0.04f;",
+            [
+              [
+                164,
+                4,
                 14
               ],
-              ") ? autoplayMode : AutoplayMode.Off;"
-            ],
-            "        string autoDepth = analysisMode != AutoplayMode.Off ? \"\\\"autoDepth\\\":\" + depth + \",\" : \"\";",
-            "        if (analysisMode == AutoplayMode.Fast) autoDepth += \"\\\"autoMode\\\":\\\"fast\\\",\";",
-            "        if (analysisMode == AutoplayMode.Standard) autoDepth += \"\\\"sidestepHeartbeat\\\":1,\\\"sidestepUnqueue\\\":1,\";"
+              " false;"
+            ]
+          ]
+        ],
+        [
+          171,
+          3,
+          [
+            [
+              "        if (!",
+              [
+                172,
+                8,
+                6
+              ],
+              ") return;"
+            ]
           ]
         ],
         [
           175,
           2,
           [
-            "            \"{\" + autoDepth + \"\\\"combatEpoch\\\":\" + combatEpoch +",
+            "            \"{\\\"autoDepth\\\":\" + SolverBridge.StandardDepth + \",\\\"sidestepHeartbeat\\\":1,\\\"sidestepUnqueue\\\":1,\" +",
+            "            \"\\\"combatEpoch\\\":\" + combatEpoch +",
             [
               [
                 175,
@@ -604,71 +1345,72 @@
             [
               "           ",
               [
-                175,
-                80,
-                45
-              ]
-            ],
-            [
+                54,
+                18,
+                16
+              ],
               [
-                176,
-                0,
+                175,
+                96,
                 29
               ],
-              ", analysisMode == AutoplayMode.Standard);"
-            ]
-          ]
-        ],
-        [
-          186,
-          2,
-          [
-            [
-              "        if (IsAutop",
               [
-                206,
-                31,
-                21
-              ],
-              " && autoplayMode == AutoplayMode.Off) return;"
-            ],
-            "        if (analysisMode != AutoplayMode.Off && analysisMode != autoplayMode)"
-          ]
-        ],
-        [
-          189,
-          1,
-          [
-            [
-              "    ",
-              [
-                206,
-                0,
-                28
-              ],
-              " && !IsAutop",
-              [
-                206,
-                31,
-                21
-              ],
-              [
-                206,
-                28,
-                25
+                176,
+                11,
+                20
               ]
             ]
           ]
         ],
         [
-          192,
-          1,
-          []
-        ],
-        [
-          197,
-          0,
+          182,
+          5,
           [
+            [
+              [
+                182,
+                0,
+                26
+              ],
+              " || !autoplay",
+              [
+                182,
+                26,
+                9
+              ]
+            ],
+            [
+              [
+                182,
+                0,
+                12
+              ],
+              "!Poll()",
+              [
+                182,
+                26,
+                9
+              ]
+            ],
+            [
+              194,
+              0,
+              54
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            [
+              "            IgnoreStep",
+              [
+                196,
+                21,
+                51
+              ],
+              "\");"
+            ],
             [
               159,
               0,
@@ -678,39 +1420,47 @@
               98,
               0,
               9
-            ],
-            "",
-            [
-              [
-                187,
-                0,
-                25
-              ],
-              "== null && (analysisMode == AutoplayMode.Fast) != result.FastAutoplay)"
-            ],
-            "            result.Error = \"the installed solver returned the wrong CUDA mode\";",
-            [
-              187,
-              0,
-              33
-            ],
-            [
-              95,
-              0,
-              9
-            ],
-            [
-              189,
-              0,
-              74
-            ],
-            "            if (analysisMode != AutoplayMode.Off) SetAutoplayMode(AutoplayMode.Off);"
+            ]
           ]
         ],
         [
-          209,
+          189,
           0,
           [
+            "            PauseAutomation(\"solver error\");"
+          ]
+        ],
+        [
+          193,
+          2,
+          [
+            "        // Each command applies to a single board snapshot.",
+            [
+              202,
+              0,
+              42
+            ],
+            [
+              203,
+              0,
+              66
+            ],
+            "        if (!ReadyForCommand()) return;",
+            "        if (!MaySubmit()) return;",
+            [
+              [
+                193,
+                0,
+                9
+              ],
+              "layResult(result);"
+            ],
+            [
+              78,
+              0,
+              5
+            ],
+            "",
             [
               [
                 1140,
@@ -724,15 +1474,15 @@
               0,
               5
             ],
-            "        // Only downgrade the failed overlap. Leaving its cell restores the item as a future target.",
+            "        // Once the hero leaves this cell, the item is eligible again.",
             [
-              "        return ",
+              "        return insta",
               [
-                1287,
-                16,
-                16
+                194,
+                29,
+                7
               ],
-              " && instance.autoplayMode != AutoplayMode.Off &&"
+              "null && instance.autoplay &&"
             ],
             [
               "            item != null &&",
@@ -759,8 +1509,7 @@
             "    private PotionPickup pendingGroundPotion;",
             "    private float groundPotionDeadline;",
             "",
-            "    // Unity collects on overlap during Pickup.Update, sometimes after the hero's move",
-            "    // has ended. This is only a short pause in automated input. No turn is submitted.",
+            "    // Allow a pending pickup to settle before sending another input.",
             "    private bool AwaitingGroundPotion()",
             [
               43,
@@ -771,12 +1520,13 @@
               100,
               0,
               11
-            ],
-            [
-              95,
-              0,
-              9
-            ],
+            ]
+          ]
+        ],
+        [
+          196,
+          1,
+          [
             [
               "            Room room",
               [
@@ -813,7 +1563,7 @@
             "                    PotionPickup item = pickup as PotionPickup;",
             "                    if (item == null || !item.isActiveAndEnabled || item.Cell != here || item.PotionPrefab == null)",
             "                        continue;",
-            "                    // A newly arrived second item must not restart the first object's timer.",
+            "                    // Keep the original timer if two items overlap.",
             "                    if (current == null || item == pendingGroundPotion) current = item;",
             [
               307,
@@ -852,7 +1602,7 @@
               0,
               13
             ],
-            "            // Keep the expired identity while still overlapping. A timeout never rearms itself.",
+            "            // Track the expired item until contact ends.",
             "            return now < groundPotionDeadline;",
             [
               98,
@@ -886,160 +1636,82 @@
               0,
               5
             ],
-            ""
-          ]
-        ],
-        [
-          218,
-          0,
-          [
-            "        // Recheck both when requesting a plan and when its asynchronous result arrives.",
+            "",
             [
-              "        //",
               [
-                155,
-                24,
-                17
+                209,
+                0,
+                21
               ],
-              " has already validated the combat, pause menu and turn."
+              "Result(",
+              [
+                181,
+                8,
+                19
+              ],
+              ")"
             ],
             [
-              "        if (IsAutop",
+              43,
+              0,
+              5
+            ],
+            [
               [
-                206,
-                31,
-                14
+                255,
+                0,
+                39
               ],
-              ") && autoplayMode != AutoplayMode.Off)"
+              "result",
+              [
+                233,
+                49,
+                32
+              ],
+              "SolverBridge.StandardDepth;"
+            ],
+            [
+              "        if (result",
+              [
+                227,
+                20,
+                16
+              ]
             ],
             [
               95,
               0,
               9
             ],
-            "            if (Time.timeScale == 0f) return;",
-            "            if (AwaitingGroundPotion())",
-            [
-              300,
-              0,
-              13
-            ],
-            [
-              "                ",
-              [
-                173,
-                8,
-                16
-              ],
-              ""
-            ],
-            "                nextAutomaticAction = Time.realtimeSinceStartup + 0.04f;",
-            [
-              343,
-              0,
-              23
-            ],
-            [
-              308,
-              0,
-              13
-            ],
-            [
-              98,
-              0,
-              9
-            ],
-            ""
+            "            // Refresh the board after using a potion.",
+            "            UsePotion(result.Potion, result.PotionReason, source);"
           ]
         ],
         [
-          219,
-          1,
+          200,
+          13,
           [
             [
-              239,
-              0,
-              22
+              "        BestMove move",
+              [
+                202,
+                19,
+                10
+              ],
+              "Best;"
             ],
-            [
-              [
-                219,
-                0,
-                75
-              ],
-              " ||"
-            ],
-            [
-              "           ",
-              [
-                240,
-                10,
-                45
-              ],
-              " &&"
-            ],
-            [
-              "                !(IsAutop",
-              [
-                206,
-                31,
-                14
-              ],
-              ") && ",
-              [
-                227,
-                12,
-                24
-              ],
-              "))"
-            ]
-          ]
-        ],
-        [
-          223,
-          1,
-          [
-            [
-              [
-                223,
-                0,
-                44
-              ],
-              "depth);"
-            ]
-          ]
-        ],
-        [
-          233,
-          1,
-          [
-            [
-              [
-                233,
-                0,
-                26
-              ],
-              [
-                233,
-                27,
-                9
-              ],
-              "Source(depth);"
-            ]
-          ]
-        ],
-        [
-          239,
-          2,
-          [
             "        bool unqueue = move.Action == \"Unqueue\";",
-            "        if ((unqueue && (depth != StandardDepth || analysisMode != AutoplayMode.Standard ||",
             [
-              "                autoplayMode != AutoplayMode.Standard ||",
+              [
+                212,
+                0,
+                12
+              ],
+              "(unqueue && (",
               [
                 247,
-                19,
-                16
+                20,
+                15
               ],
               "!= -1 ||"
             ],
@@ -1094,34 +1766,29 @@
           ]
         ],
         [
-          242,
+          214,
           1,
           [
             [
-              234,
-              0,
-              28
-            ],
-            [
               [
-                242,
+                214,
                 0,
-                23
+                18
               ],
-              "invalid solver queue edit\");"
+              "Step(\"invalid solver queue edit\");"
             ]
           ]
         ],
         [
-          245,
-          3,
+          217,
+          31,
           []
         ],
         [
           251,
           0,
           [
-            "            // Validate the entire edit before taking even one tile out.",
+            "            // Validate every removal before editing the queue.",
             "            List<Tile> deck = GetTiles();"
           ]
         ],
@@ -1185,24 +1852,7 @@
               0,
               17
             ],
-            [
-              "                    ",
-              [
-                173,
-                8,
-                16
-              ],
-              ""
-            ],
-            [
-              "        ",
-              [
-                163,
-                0,
-                27
-              ],
-              "requested queue edit is no longer available\");"
-            ],
+            "                    IgnoreStep(\"the requested queue edit is no longer available\");",
             [
               306,
               0,
@@ -1236,26 +1886,7 @@
         ],
         [
           255,
-          1,
-          [
-            [
-              [
-                255,
-                0,
-                24
-              ],
-              [
-                255,
-                25,
-                9
-              ],
-              "Source(depth);"
-            ]
-          ]
-        ],
-        [
-          257,
-          0,
+          3,
           [
             "        if (unqueue)",
             [
@@ -1263,7 +1894,7 @@
               0,
               9
             ],
-            "            // This is a free edit, not a CombatEnums action. Return to F9 with a fresh board.",
+            "            // Refresh the board after a free queue edit.",
             [
               "    ",
               [
@@ -1319,7 +1950,17 @@
                 4,
                 44
               ],
-              "replace[0], source);"
+              [
+                257,
+                69,
+                7
+              ],
+              "[0]",
+              [
+                257,
+                77,
+                10
+              ]
             ],
             [
               339,
@@ -1372,37 +2013,72 @@
               120
             ],
             [
-              247,
+              [
+                412,
+                4,
+                26
+              ],
+              "Deck = GetTiles();"
+            ],
+            [
+              "        if (",
+              [
+                247,
+                20,
+                18
+              ],
+              "currentDeck.Count)"
+            ],
+            [
+              95,
               0,
-              76
+              9
+            ],
+            "            IgnoreStep(\"the requested tile is missing\");",
+            [
+              159,
+              0,
+              19
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            [
+              [
+                247,
+                0,
+                42
+              ],
+              "currentDeck",
+              [
+                247,
+                52,
+                24
+              ]
+            ],
+            [
+              [
+                257,
+                0,
+                85
+              ],
+              ", ",
+              [
+                194,
+                12,
+                20
+              ],
+              ", currentDeck);"
             ]
           ]
         ],
         [
-          258,
-          0,
+          276,
+          1,
           [
-            [
-              78,
-              0,
-              5
-            ],
-            "",
-            "    private string EvaluatorSource(int depth)",
-            [
-              43,
-              0,
-              5
-            ],
-            [
-              "        return",
-              [
-                233,
-                25,
-                61
-              ],
-              " + (analysis.FastAutoplay ? \" (fast launcher)\" : \"\");"
-            ]
+            "        if (!MaySubmit()) return;"
           ]
         ],
         [
@@ -1422,12 +2098,155 @@
               0,
               9
             ],
-            "            // Native disappearance takes 0.2 scaled seconds. Also wait for the actual slot below.",
+            "            // Wait for the inventory slot to clear before the next input.",
             "            nextAutomaticAction = Math.Max(nextAutomaticAction, Time.realtimeSinceStartup + 0.25f);",
             [
-              234,
+              "            ",
+              [
+                276,
+                8,
+                96
+              ],
+              ""
+            ],
+            [
+              98,
               0,
-              28
+              9
+            ],
+            [
+              "        else",
+              [
+                150,
+                7,
+                16
+              ],
+              "refused\", \"The game did not use \" + potionName, data);"
+            ]
+          ]
+        ],
+        [
+          281,
+          1,
+          [
+            [
+              [
+                281,
+                0,
+                57
+              ],
+              ", int expectedSequence, List<Tile> deck)"
+            ]
+          ]
+        ],
+        [
+          296,
+          1,
+          [
+            "        // Close gaps before appending a tile to preserve queue order.",
+            [
+              "        bool compactBeforeLoad =",
+              [
+                285,
+                51,
+                17
+              ],
+              [
+                323,
+                28,
+                34
+              ],
+              " &&"
+            ],
+            [
+              "           ",
+              [
+                432,
+                33,
+                26
+              ],
+              "TCC.IsFragmented;"
+            ],
+            [
+              [
+                297,
+                0,
+                41
+              ],
+              " || compactBeforeLoad)"
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            "            // A pending removal can free a slot.",
+            [
+              "            string refusal",
+              [
+                348,
+                19,
+                36
+              ],
+              ", ",
+              [
+                291,
+                31,
+                29
+              ],
+              ");"
+            ],
+            "            if (refusal == null && compactBeforeLoad)",
+            "                refusal = CompactAttackQueue(deck, expectedSequence);",
+            "            if (refusal != null)",
+            [
+              300,
+              0,
+              13
+            ],
+            [
+              "        ",
+              [
+                150,
+                0,
+                23
+              ],
+              [
+                272,
+                27,
+                19
+              ],
+              [
+                287,
+                23,
+                18
+              ],
+              ": \" + refusal,"
+            ],
+            [
+              "        ",
+              [
+                288,
+                0,
+                61
+              ],
+              " ",
+              [
+                305,
+                47,
+                18
+              ],
+              "refusal));"
+            ],
+            [
+              343,
+              0,
+              23
+            ],
+            [
+              308,
+              0,
+              13
             ],
             [
               98,
@@ -1452,6 +2271,100 @@
           ]
         ],
         [
+          320,
+          0,
+          [
+            "        if (!MaySubmit()) return;"
+          ]
+        ],
+        [
+          322,
+          0,
+          [
+            [
+              100,
+              0,
+              11
+            ],
+            [
+              95,
+              0,
+              9
+            ],
+            [
+              "            SubmitDecision",
+              [
+                312,
+                79,
+                17
+              ],
+              ", source, actionText, expectedSequence, deck);"
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            "        finally",
+            [
+              95,
+              0,
+              9
+            ],
+            "            // Keep the action source until a deferred turn starts.",
+            [
+              "            if (queuedTileTurn != turn)",
+              [
+                70,
+                18,
+                20
+              ],
+              " = null;"
+            ],
+            [
+              98,
+              0,
+              9
+            ],
+            [
+              78,
+              0,
+              5
+            ]
+          ]
+        ],
+        [
+          323,
+          0,
+          [
+            [
+              "    private void SubmitDecisi",
+              [
+                558,
+                39,
+                25
+              ],
+              [
+                281,
+                25,
+                32
+              ],
+              ",",
+              [
+                285,
+                7,
+                18
+              ],
+              ", int expectedSequence, List<Tile> deck)"
+            ],
+            [
+              43,
+              0,
+              5
+            ]
+          ]
+        ],
+        [
           327,
           0,
           [
@@ -1468,7 +2381,8 @@
                 23,
                 56
               ]
-            ]
+            ],
+            "            if (!MaySubmit()) return;"
           ]
         ],
         [
@@ -1479,8 +2393,203 @@
           ]
         ],
         [
-          386,
+          338,
+          1,
+          [
+            [
+              [
+                338,
+                0,
+                74
+              ],
+              ", expectedSequence, deck);"
+            ]
+          ]
+        ],
+        [
+          346,
+          1,
+          [
+            [
+              "            if (!",
+              [
+                346,
+                12,
+                6
+              ],
+              " || !ReadyForCommand()) return;"
+            ]
+          ]
+        ],
+        [
+          348,
+          1,
+          [
+            [
+              "            string",
+              [
+                348,
+                11,
+                46
+              ]
+            ]
+          ]
+        ],
+        [
+          358,
+          1,
+          [
+            [
+              "        if (MaySubmit())",
+              [
+                358,
+                7,
+                57
+              ]
+            ]
+          ]
+        ],
+        [
+          374,
           0,
+          [
+            "        if (!MaySubmit()) return \"automation stopped\";"
+          ]
+        ],
+        [
+          381,
+          0,
+          [
+            [
+              [
+                1140,
+                0,
+                24
+              ],
+              "SamePhysicalTiles(IList<Tile> left, IList<Tile> right)"
+            ],
+            [
+              43,
+              0,
+              5
+            ],
+            "        if (left.Count != right.Count) return false;",
+            "        for (int i = 0; i < left.Count; ++i)",
+            "            if (left[i] == null || !object.ReferenceEquals(left[i], right[i])) return false;",
+            "        return true;",
+            [
+              78,
+              0,
+              5
+            ],
+            "",
+            "    // An interrupted drag can leave gaps in the queue.",
+            [
+              [
+                451,
+                0,
+                20
+              ],
+              "ompactAttackQueue(List<Tile> deck, int expectedSequence)"
+            ],
+            [
+              43,
+              0,
+              5
+            ],
+            [
+              "        AttackQueue queue =",
+              [
+                432,
+                33,
+                25
+              ],
+              ";"
+            ],
+            "        if (!queue.TCC.IsFragmented) return null;",
+            [
+              "        List<Tile> original",
+              [
+                412,
+                30,
+                16
+              ]
+            ],
+            "        int remaining = queue.TCC.NContainers - 1;",
+            "        for (;;)",
+            [
+              95,
+              0,
+              9
+            ],
+            "            // Verify the board and tile identities after each pass.",
+            [
+              "            if (!ReadyForCommand() || !Poll() ||",
+              [
+                58,
+                15,
+                18
+              ],
+              " != expectedSequence ||"
+            ],
+            [
+              "                !object.ReferenceEquals(queue,",
+              [
+                432,
+                33,
+                25
+              ],
+              ") ||"
+            ],
+            "                !SamePhysicalTiles(deck, GetTiles()) || !SamePhysicalTiles(original, queue.TCC.Tiles))",
+            [
+              "                return \"",
+              [
+                196,
+                27,
+                17
+              ],
+              "during queue compaction\";"
+            ],
+            "            if (!queue.TCC.IsFragmented) return null;",
+            "            if (remaining-- <= 0) return \"the attack queue still contains a gap\";",
+            "            if (!MaySubmit()) return \"automation stopped\";",
+            "            queue.DefragmentAndResize();",
+            [
+              98,
+              0,
+              9
+            ],
+            [
+              78,
+              0,
+              5
+            ],
+            ""
+          ]
+        ],
+        [
+          384,
+          1,
+          [
+            [
+              [
+                384,
+                0,
+                62
+              ],
+              ", int expectedSequence",
+              [
+                879,
+                75,
+                19
+              ]
+            ]
+          ]
+        ],
+        [
+          386,
+          1,
           [
             "        if (order == null || order.Length < 1 || order.Length > 3) return \"invalid attack order size\";"
           ]
@@ -1506,6 +2615,61 @@
           ]
         ],
         [
+          395,
+          0,
+          [
+            [
+              "                && ",
+              [
+                493,
+                13,
+                42
+              ]
+            ]
+          ]
+        ],
+        [
+          401,
+          0,
+          [
+            [
+              402,
+              0,
+              36
+            ],
+            [
+              [
+                404,
+                0,
+                88
+              ],
+              " && ",
+              [
+                492,
+                12,
+                20
+              ]
+            ],
+            "                return \"a queued tile cannot be returned\";",
+            [
+              [
+                301,
+                8,
+                25
+              ],
+              "CompactAttackQueue(tiles, expectedSequence);"
+            ],
+            [
+              [
+                302,
+                8,
+                28
+              ],
+              " return problem;"
+            ]
+          ]
+        ],
+        [
           404,
           1,
           [
@@ -1519,6 +2683,7 @@
               0,
               13
             ],
+            "                if (!MaySubmit()) return \"automation stopped\";",
             [
               "                ",
               [
@@ -1557,25 +2722,127 @@
           ]
         ],
         [
-          409,
-          0,
+          408,
+          1,
           [
             [
-              "    ",
+              408,
+              0,
+              56
+            ],
+            [
+              300,
+              0,
+              13
+            ],
+            "                if (!MaySubmit()) return \"automation stopped\";",
+            [
+              "                ",
               [
-                372,
-                0,
-                70
+                374,
+                8,
+                28
               ],
-              "\"a free tile did not enter the queue\";"
+              ""
+            ],
+            [
+              308,
+              0,
+              13
+            ],
+            [
+              [
+                408,
+                0,
+                15
+              ],
+              "(!",
+              [
+                408,
+                15,
+                23
+              ],
+              "AttackQueue",
+              [
+                408,
+                42,
+                14
+              ],
+              ") return \"a free tile did not enter the queue\";"
             ]
+          ]
+        ],
+        [
+          416,
+          1,
+          [
+            "                // Keep both tiles in the queue to avoid starting a paid turn.",
+            [
+              "                TileContainer a =",
+              [
+                416,
+                15,
+                31
+              ],
+              ";"
+            ],
+            [
+              "                ",
+              [
+                416,
+                33,
+                13
+              ],
+              " b = ",
+              [
+                416,
+                57,
+                31
+              ],
+              ";"
+            ],
+            [
+              "                if (!(a",
+              [
+                328,
+                45,
+                29
+              ],
+              " || !(b",
+              [
+                328,
+                45,
+                29
+              ],
+              " ||"
+            ],
+            [
+              "                    a == b || a.Tile !=",
+              [
+                416,
+                15,
+                17
+              ],
+              " || b.Tile != ",
+              [
+                416,
+                57,
+                17
+              ],
+              ")"
+            ],
+            "                    return \"queue changed during reordering\";",
+            "                if (!MaySubmit()) return \"automation stopped\";",
+            "                Tile first = a.RemoveTile();",
+            "                a.AddTile(b.RemoveTile());",
+            "                b.AddTile(first);"
           ]
         ],
         [
           423,
           2,
           [
-            "        // Same-name tiles can have different effects, damage or cooldowns.",
+            "        // Check tile identity even when names match.",
             [
               "        List<Tile> actual",
               [
@@ -1611,6 +2878,40 @@
               479,
               0,
               20
+            ]
+          ]
+        ],
+        [
+          453,
+          1,
+          [
+            [
+              [
+                453,
+                0,
+                43
+              ],
+              "unchecked((uint)(",
+              [
+                453,
+                43,
+                16
+              ],
+              "-",
+              [
+                453,
+                61,
+                19
+              ],
+              ")) <= 1u)"
+            ],
+            [
+              "           ",
+              [
+                453,
+                85,
+                28
+              ]
             ]
           ]
         ],
@@ -1687,17 +2988,53 @@
           ]
         ],
         [
-          469,
-          0,
+          468,
+          1,
           [
             [
-              "        if ",
               [
-                562,
-                45,
-                15
+                468,
+                0,
+                89
               ],
-              " || !(scene.Room is CombatRoom)) return \"waiting for the player\";"
+              [
+                508,
+                63,
+                28
+              ]
+            ],
+            [
+              "           ",
+              [
+                468,
+                90,
+                23
+              ]
+            ],
+            [
+              [
+                468,
+                0,
+                12
+              ],
+              [
+                468,
+                47,
+                8
+              ],
+              "InCamp || !(",
+              [
+                468,
+                71,
+                11
+              ],
+              "is CombatRoom)",
+              [
+                468,
+                89,
+                10
+              ],
+              "waiting for the player\";"
             ]
           ]
         ],
@@ -1709,10 +3046,130 @@
           ]
         ],
         [
+          475,
+          0,
+          [
+            [
+              "        if (",
+              [
+                493,
+                13,
+                21
+              ],
+              " == null || ",
+              [
+                493,
+                13,
+                22
+              ],
+              "DraggingTile",
+              [
+                477,
+                42,
+                33
+              ]
+            ]
+          ]
+        ],
+        [
+          482,
+          1,
+          [
+            [
+              [
+                482,
+                0,
+                82
+              ],
+              ", bool makingRoom = false)"
+            ]
+          ]
+        ],
+        [
+          494,
+          1,
+          [
+            [
+              [
+                494,
+                0,
+                12
+              ],
+              "!makingRoom && ",
+              [
+                494,
+                12,
+                65
+              ]
+            ]
+          ]
+        ],
+        [
+          500,
+          1,
+          [
+            [
+              [
+                500,
+                0,
+                12
+              ],
+              "bool",
+              [
+                500,
+                16,
+                7
+              ]
+            ]
+          ]
+        ],
+        [
+          503,
+          1,
+          [
+            [
+              [
+                503,
+                0,
+                114
+              ],
+              " false;"
+            ]
+          ]
+        ],
+        [
           505,
           0,
           [
-            "        if (PotionSlotClearing()) return; // Never cache the transient inventory between use and removal."
+            "        if (PotionSlotClearing()) return false; // Skip inventory snapshots during removal."
+          ]
+        ],
+        [
+          508,
+          1,
+          [
+            [
+              [
+                508,
+                0,
+                98
+              ],
+              " false;"
+            ]
+          ]
+        ],
+        [
+          518,
+          1,
+          [
+            [
+              [
+                518,
+                0,
+                65
+              ],
+              " false;"
+            ]
           ]
         ],
         [
@@ -1747,11 +3204,36 @@
               [
                 523,
                 56,
-                9
-              ]
+                8
+              ],
+              " !tileInTransit;"
             ],
-            "        // Release a long automatic search as soon as this board supersedes it.",
-            "        if (analysisMode != AutoplayMode.Off && solver.Busy) InvalidateAnalysis();"
+            "        // Cancel work for a superseded board.",
+            [
+              [
+                161,
+                0,
+                24
+              ],
+              " solver.Cancel();"
+            ],
+            [
+              527,
+              0,
+              58
+            ]
+          ]
+        ],
+        [
+          526,
+          2,
+          []
+        ],
+        [
+          531,
+          3,
+          [
+            "        return !tileInTransit;"
           ]
         ],
         [
@@ -1807,6 +3289,13 @@
           ]
         ],
         [
+          567,
+          0,
+          [
+            "        EncounterReadout.AppendEncounter(sb, combat, hero, room, tiles, skills);"
+          ]
+        ],
+        [
           571,
           0,
           [
@@ -1831,7 +3320,7 @@
           584,
           0,
           [
-            "        // Distinguish separate physical cards even at equal damage and cooldown.",
+            "        // Preserve distinct deck indices for identical tiles.",
             [
               [
                 562,
@@ -1873,7 +3362,7 @@
               9
             ],
             "        sb.Append(']');",
-            "        // A free Monk kick can activate the skill without ending the turn.",
+            "        // Read the current boost even between free actions.",
             "        if (DynamicBoostField != null && DynamicBoostField.FieldType == typeof(bool))",
             [
               95,
@@ -1926,6 +3415,29 @@
               98,
               0,
               9
+            ],
+            [
+              "        // Read ",
+              [
+                470,
+                43,
+                17
+              ],
+              "cost independently of equipped skills."
+            ],
+            [
+              [
+                562,
+                0,
+                22
+              ],
+              "turnAroundIsFre",
+              [
+                595,
+                30,
+                14
+              ],
+              "Bool(hero.TurnAroundIsFree));"
             ],
             "        if (hero.TurnAroundIsFree && FreeFlipUsedField != null)",
             [
@@ -2031,6 +3543,22 @@
                 29
               ],
               ");"
+            ],
+            "            if (enemy is KabukaiEnemy)",
+            [
+              "        ",
+              [
+                562,
+                0,
+                22
+              ],
+              "lastKabukaiTi",
+              [
+                671,
+                34,
+                15
+              ],
+              "EncounterReadout.LastKabukaiTile(enemy, tiles));"
             ]
           ]
         ],
@@ -2124,8 +3652,7 @@
           696,
           0,
           [
-            "    // Native traps have no metadata. Look on the trap itself, even if its owner died.",
-            "    // No assembly lookup or reference is required when Weapons Expanded is absent.",
+            "    // Read optional ownership metadata from the trap itself.",
             [
               [
                 656,
@@ -2169,7 +3696,7 @@
                 16
               ]
             ],
-            "            // Unknown mod layout: retain the legacy trap record instead of guessing the owner.",
+            "            // Omit ownership if the metadata is unavailable.",
             "            if (field == null || field.FieldType != typeof(bool)) return;",
             [
               "    ",
@@ -2216,8 +3743,7 @@
               5
             ],
             "",
-            "    // The room registers a pickup only after initialization and removes it on collection.",
-            "    // Cell stays stable during the drop animation. Never export transient coordinates or IDs.",
+            "    // Use the cell to keep pickup locations stable during animation.",
             [
               [
                 361,
@@ -2390,7 +3916,7 @@
               0,
               9
             ],
-            "        // Canonical order makes state comparisons stable and preserves identical drops.",
+            "        // Sort for stable snapshots and retain duplicates.",
             "        entries.Sort(StringComparer.Ordinal);",
             [
               "        return \",\\\"potionSlots\\\":\" + slots.ToString(",
@@ -2450,7 +3976,7 @@
               0,
               5
             ],
-            "        // Commit a complete JSON fragment only after all game API reads succeeded.",
+            "        // Append the full fragment only after all reads succeed.",
             "        try { sb.Append(GroundItemsJson(room)); }",
             [
               105,
@@ -2487,7 +4013,7 @@
               5
             ],
             "",
-            "    // Trap stores its placement in world coordinates. Preserve the nearest-cell calculation."
+            "    // Map each world position to the nearest cell."
           ]
         ],
         [
@@ -2519,11 +4045,17 @@
           ]
         ],
         [
+          792,
+          0,
+          [
+            "        EncounterReadout.AppendWaveDetails(sb, room);"
+          ]
+        ],
+        [
           805,
           0,
           [
-            "        // The same Phase move walks on older Naruto runs and dashes on newer runs.",
-            "        // Use the live movement getter, without a dependency on that optional mod.",
+            "        // Read the optional movement mode from the active hero.",
             "        Type heroType = hero.GetType();",
             "        if (heroType.FullName == \"NarutoMod.NarutoHero\")",
             [
@@ -2590,7 +4122,7 @@
                 0,
                 24
               ],
-              ") { /* Missing optional data keeps the legacy snapshot format. */ }"
+              ") { /* Omit the unavailable movement mode. */ }"
             ],
             [
               98,
@@ -2603,7 +4135,7 @@
           814,
           0,
           [
-            "    // Read only the active mod's live guards. Missing members leave fields absent.",
+            "    // Omit fields the active mod does not expose.",
             "    private static class WeaponGuards",
             [
               43,
@@ -2750,7 +4282,7 @@
               0,
               13
             ],
-            "            catch { /* A different mod version can expose only a subset. */ }",
+            "            catch { /* Only some fields may be available. */ }",
             [
               98,
               0,
@@ -3000,7 +4532,7 @@
               " ||"
             ],
             "                    raw >= manager.Deck.Count || !object.ReferenceEquals(manager.Deck[raw], physical)) return;",
-            "                // The snapshot deck filters null entries before numbering physical tiles.",
+            "                // Snapshot indices exclude null deck entries.",
             [
               "    ",
               [
@@ -3028,7 +4560,7 @@
               0,
               13
             ],
-            "            catch { /* Never consume a guard or infer a missing counter profile. */ }",
+            "            catch { /* Keep the observed guard fields. */ }",
             [
               98,
               0,
@@ -3055,7 +4587,27 @@
               [
                 879,
                 75,
-                19
+                18
+              ],
+              ", bool offstage = false)"
+            ]
+          ]
+        ],
+        [
+          819,
+          1,
+          [
+            [
+              [
+                819,
+                0,
+                39
+              ],
+              "offstage ? -1 : ",
+              [
+                819,
+                39,
+                18
               ]
             ]
           ]
@@ -3066,6 +4618,16 @@
           [
             "        if (RuntimeEnvironment.WeaponsAssembly != null) WeaponGuards.Append(sb, agent, tiles);"
           ]
+        ],
+        [
+          877,
+          148,
+          []
+        ],
+        [
+          1063,
+          1,
+          []
         ],
         [
           1103,
@@ -3090,16 +4652,7 @@
           1156,
           0,
           [
-            [
-              "    // Use the same deck snapshot as",
-              [
-                521,
-                26,
-                15
-              ],
-              ". Sato's copy history is"
-            ],
-            "    // a Unity object reference, including when that tile is now queued.",
+            "    // Resolve the recorded tile against the same deck snapshot used for output.",
             [
               [
                 1110,
@@ -3200,12 +4753,76 @@
           ]
         ],
         [
+          1190,
+          0,
+          [
+            "        EnemyDrawSnapshot.Append(enemy, parts);",
+            "        EncounterReadout.AppendMemory(enemy, parts);"
+          ]
+        ],
+        [
+          1194,
+          0,
+          [
+            [
+              "        else",
+              [
+                1192,
+                7,
+                23
+              ],
+              "enemy.AttackQueue != null && enemy.AttackQueue.NTiles > 0)"
+            ],
+            [
+              "            parts.Add(\"\\",
+              [
+                1193,
+                26,
+                15
+              ],
+              "\\\":null\"); // A restored queue can lack play history."
+            ]
+          ]
+        ],
+        [
+          1280,
+          1,
+          [
+            [
+              "        if (name == ",
+              [
+                189,
+                21,
+                14
+              ],
+              " || name == ",
+              [
+                272,
+                21,
+                14
+              ],
+              " || name == ",
+              [
+                150,
+                17,
+                14
+              ],
+              ") Logger.LogWarning(text);"
+            ]
+          ]
+        ],
+        [
           1339,
           0,
           [
-            "            instance.InvalidateAnalysis();",
+            "            instance.solver.Cancel();",
             "            instance.combatEpoch++;",
-            "            instance.queuedTileTurn = null;"
+            "            instance.queuedTileTurn = null;",
+            [
+              1368,
+              0,
+              48
+            ]
           ]
         ],
         [
@@ -3222,7 +4839,13 @@
               0,
               9
             ],
-            "            instance.InvalidateAnalysis();",
+            "            instance.solver.Cancel();",
+            "            instance.queuedTileTurn = null;",
+            [
+              1368,
+              0,
+              48
+            ],
             [
               "           ",
               [
@@ -3242,7 +4865,7 @@
     },
     "solver/enemy_ai.py": {
       "sha256": "ecf79585d39fa7adfbdfd8261a26bf4b8f449bb22ea907317a4e76a4407e5b2a",
-      "result": "9745ff8dacef797b7bc401d2c88366d6887c0b9fe1c91b421f268574ac602128",
+      "result": "753d421f2fb6fe2c9ee2f570eb783400430c0c8825b525348c3dab9fe1e8eca8",
       "edits": [
         [
           30,
@@ -3254,8 +4877,7 @@
                 25,
                 10,
                 33
-              ],
-              "  # Two separately targeted hits from the corrupted statue."
+              ]
             ],
             [
               "    \"TurnAround",
@@ -3263,9 +4885,28 @@
                 58,
                 15,
                 23
-              ],
-              "  # Statue's second arrow sequence hits both neighbours."
+              ]
             ]
+          ]
+        ],
+        [
+          49,
+          0,
+          [
+            [
+              "   ",
+              [
+                384,
+                30,
+                15
+              ],
+              [
+                44,
+                19,
+                23
+              ]
+            ],
+            "    \"Nagiboku\": (2, [-2, -1, 1, 2], False),"
           ]
         ],
         [
@@ -3289,9 +4930,94 @@
           ]
         ],
         [
+          52,
+          4,
+          [
+            [
+              [
+                52,
+                0,
+                28
+              ],
+              "Tru",
+              [
+                52,
+                32,
+                11
+              ],
+              "se the projected origin."
+            ],
+            [
+              [
+                53,
+                0,
+                30
+              ],
+              "Tru",
+              [
+                53,
+                34,
+                8
+              ],
+              "C",
+              [
+                53,
+                47,
+                10
+              ],
+              "from the scheduled",
+              [
+                53,
+                61,
+                7
+              ],
+              "."
+            ],
+            "    # Handle the area effect separately.",
+            [
+              [
+                55,
+                0,
+                31
+              ],
+              "0], True),"
+            ]
+          ]
+        ],
+        [
           63,
           1,
           [
+            [
+              "NON_DIRECTIONAL = frozenset({\"Volley\", \"SmokeBomb\",",
+              [
+                37,
+                3,
+                19
+              ],
+              ",",
+              [
+                37,
+                3,
+                15
+              ],
+              "R2L\","
+            ],
+            [
+              "                         ",
+              [
+                59,
+                0,
+                22
+              ],
+              ",",
+              [
+                53,
+                3,
+                17
+              ],
+              "})"
+            ],
             [
               [
                 63,
@@ -3312,6 +5038,20 @@
           ]
         ],
         [
+          101,
+          1,
+          [
+            [
+              [
+                101,
+                0,
+                55
+              ],
+              ", directional=name not in NON_DIRECTIONAL)"
+            ]
+          ]
+        ],
+        [
           332,
           2,
           []
@@ -3320,8 +5060,74 @@
     },
     "solver/rules.py": {
       "sha256": "3aac59a56fb6263b71cce92033acc336fa117d5a58dd4da244925aa93e250a18",
-      "result": "24729d6a7a34926a8dc6334fa1ff99efee520eeba081111091bfc85e2b527060",
+      "result": "ff43bfcbca6118198e7de5c11a3406e0dea3c926abc70763f497f8db38f4199e",
       "edits": [
+        [
+          17,
+          0,
+          [
+            "RETIRED_ENEMY = -2  # Keep an owner for delayed effects after removal."
+          ]
+        ],
+        [
+          39,
+          1,
+          [
+            [
+              [
+                39,
+                0,
+                37
+              ],
+              ", \"Karma\", \"FenghuangFeather\", \"IronSkin\", \"ChillingBlood\", \"CentralDominion\"}"
+            ]
+          ]
+        ],
+        [
+          107,
+          3,
+          [
+            "# Track a hidden copy separately until its identity is visible."
+          ]
+        ],
+        [
+          148,
+          1,
+          [
+            [
+              [
+                148,
+                0,
+                28
+              ],
+              "Needed while resolving the response."
+            ]
+          ]
+        ],
+        [
+          179,
+          0,
+          [
+            [
+              "    intent_effect",
+              [
+                159,
+                16,
+                23
+              ],
+              "Keep the declared intent before the queue changes."
+            ],
+            "    retaliation: int = 0",
+            [
+              "    retaliation_",
+              [
+                119,
+                4,
+                20
+              ]
+            ]
+          ]
+        ],
         [
           257,
           0,
@@ -3360,7 +5166,52 @@
                 20
               ]
             ],
-            "    sato_room: bool = False"
+            "    sato_room: bool = False",
+            "    karma: bool = False",
+            "    feather: bool = False",
+            "    iron_skin: bool = False",
+            "    chilling_blood: bool = False",
+            "    central_bonus: int = 0",
+            "    overflow_guard: bool = False"
+          ]
+        ],
+        [
+          299,
+          2,
+          [
+            "    # Record returned tiles separately to avoid double-counting cooldown costs."
+          ]
+        ],
+        [
+          304,
+          1,
+          [
+            [
+              [
+                304,
+                0,
+                27
+              ],
+              "Include indirect kills during the active tile."
+            ]
+          ]
+        ],
+        [
+          313,
+          0,
+          [
+            "    revived: int = 0",
+            "    shield_breaks: int = 0  # Hero shields consumed.",
+            "    hero_hits: int = 0  # An unshielded contact may leave HP unchanged.",
+            [
+              "    _pending_progeny: list[in",
+              [
+                243,
+                21,
+                31
+              ],
+              ", init=False, repr=False, compare=False)"
+            ]
           ]
         ],
         [
@@ -3392,6 +5243,51 @@
           ]
         ],
         [
+          367,
+          0,
+          [
+            "        retaliation = data.get(\"retaliation\")",
+            "        if not isinstance(retaliation, dict):",
+            "            retaliation = {}"
+          ]
+        ],
+        [
+          389,
+          0,
+          [
+            "            retaliation=max(0, retaliation.get(\"damage\", 0)),",
+            [
+              "            retaliation_effect=retaliation",
+              [
+                364,
+                26,
+                25
+              ]
+            ]
+          ]
+        ],
+        [
+          396,
+          1,
+          [
+            "        # Infer history from the queue only when memory is missing.",
+            [
+              [
+                396,
+                0,
+                22
+              ],
+              " and ",
+              [
+                386,
+                28,
+                19
+              ],
+              "is None:"
+            ]
+          ]
+        ],
+        [
           399,
           0,
           [
@@ -3403,15 +5299,6 @@
               ],
               "Shinobi\" and isinstance(last, int):"
             ],
-            [
-              "            # StateLogger records ShinobiEnemy.prevAttack as AttackEnum",
-              [
-                1647,
-                37,
-                18
-              ],
-              "play."
-            ],
             "            last = {15: \"SmokeBomb\", 18: \"Shuriken\"}.get(last)",
             [
               [
@@ -3421,16 +5308,7 @@
               ],
               "Warden\":"
             ],
-            [
-              "            # WardenEnemy.",
-              [
-                398,
-                55,
-                14
-              ],
-              " is an AttackEnum, not a tile name."
-            ],
-            "            # Keep a named / queued tile for older logs and unknown enum values.",
+            "            # Accept both numeric and named entries.",
             "            if isinstance(last, int):",
             "                last = {20: \"Curse\", 28: \"Summon\"}.get(last)",
             [
@@ -3491,8 +5369,7 @@
               ],
               "maxEnemies\", 3)"
             ],
-            "        # The Shinobi's prevAttack records the selected attack even before",
-            "        # the tile enters its queue. TilesPlayed can still name the prior one.",
+            "        # Selected intent takes precedence over the last completed tile.",
             [
               "        shinobi_pick = enemy.kind == \"Shinobi\" and last in (",
               [
@@ -3503,12 +5380,21 @@
               "huriken\")"
             ],
             [
+              "        warden_pick = enemy",
+              [
+                1631,
+                45,
+                17
+              ],
+              " and last in (\"Curse\", \"Summon\")"
+            ],
+            [
               [
                 405,
                 0,
                 39
               ],
-              " and not shinobi_pick:"
+              " and not (shinobi_pick or warden_pick):"
             ]
           ]
         ],
@@ -3540,6 +5426,54 @@
                 18
               ],
               "))"
+            ]
+          ]
+        ],
+        [
+          417,
+          0,
+          [
+            [
+              "            enemy.intent_effe",
+              [
+                411,
+                18,
+                17
+              ],
+              "tileEffectToPlay\")"
+            ],
+            [
+              "            if (enemy.intent_effect is None and enemy.kind == \"ReiBoss\" and",
+              [
+                415,
+                11,
+                21
+              ],
+              "= \"Summon\""
+            ],
+            [
+              "                    and",
+              [
+                408,
+                55,
+                17
+              ],
+              "in (1, 2) and not enemy.queue and",
+              [
+                397,
+                11,
+                17
+              ],
+              "is None):"
+            ],
+            "                # Infer a missing effect only for the opening intent.",
+            [
+              "                enemy.intent_effect ",
+              [
+                1145,
+                22,
+                16
+              ]
             ]
           ]
         ],
@@ -3636,8 +5570,7 @@
               ]
             ],
             "    limit_known = False",
-            "    # WavesFactory.ShogunCastle alternates 4 and 2 in the ten-wave arena.",
-            "    # Only use the published pattern if it agrees with current observed crowding.",
+            "    # Use an estimated threshold only when it matches observed crowding.",
             "    if (wave and not wave.get(\"isLast\") and wave.get(\"total\") == 10 and",
             [
               "            ",
@@ -3674,8 +5607,6 @@
               "]):"
             ],
             "            held, limit_known = threshold, True",
-            "    # HotSprings_2 uses fifteen single-unit waves. Verify against the live",
-            "    # crowding flag so that modded arenas can still fall back to observation.",
             "    if (wave and not wave.get(\"isLast\") and wave.get(\"total\") == 15 and row[\"cells\"] == 5",
             [
               "            and ",
@@ -3711,7 +5642,21 @@
               ],
               "]):"
             ],
-            "            held, limit_known = threshold, True"
+            "            held, limit_known = threshold, True",
+            [
+              "    skills = {s.get(\"name\"): ",
+              [
+                500,
+                33,
+                52
+              ],
+              [
+                481,
+                25,
+                23
+              ],
+              "}"
+            ]
           ]
         ],
         [
@@ -3719,6 +5664,37 @@
           1,
           [
             "        wave_held_at=held, wave_limit_known=limit_known,"
+          ]
+        ],
+        [
+          498,
+          0,
+          [
+            [
+              "        overflow_guar",
+              [
+                505,
+                22,
+                48
+              ],
+              "OverflowGuar",
+              [
+                505,
+                83,
+                37
+              ]
+            ]
+          ]
+        ],
+        [
+          506,
+          0,
+          [
+            "        karma=\"Karma\" in skills,",
+            "        feather=\"FenghuangFeather\" in skills,",
+            "        iron_skin=\"IronSkin\" in skills,",
+            "        chilling_blood=\"ChillingBlood\" in skills,",
+            "        central_bonus=skills.get(\"CentralDominion\", 0),"
           ]
         ],
         [
@@ -3795,16 +5771,1699 @@
           ]
         ],
         [
-          1084,
+          643,
           1,
           [
             [
               [
+                643,
+                0,
+                64
+              ],
+              ", directional=True)"
+            ]
+          ]
+        ],
+        [
+          651,
+          0,
+          [
+            [
+              [
+                1211,
+                4,
+                28
+              ],
+              "hero.cell"
+            ]
+          ]
+        ],
+        [
+          655,
+          2,
+          [
+            "        # Resolve displacement even if the initial effect was lethal."
+          ]
+        ],
+        [
+          658,
+          2,
+          [
+            [
+              "        ",
+              [
+                659,
+                12,
+                70
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          674,
+          2,
+          [
+            "        # Capture the obstacle before movement callbacks."
+          ]
+        ],
+        [
+          677,
+          0,
+          [
+            [
+              "    ",
+              [
+                919,
+                0,
+                42
+              ],
+              [
+                679,
+                30,
+                20
+              ],
+              ")"
+            ]
+          ]
+        ],
+        [
+          678,
+          2,
+          [
+            [
+              "        ",
+              [
+                922,
+                4,
+                10
+              ],
+              ""
+            ],
+            [
+              "            _collision",
+              [
+                679,
+                16,
+                6
+              ],
+              [
+                679,
+                28,
+                12
+              ],
+              "behind[0]",
+              [
+                679,
+                50,
+                11
+              ],
+              "hero_",
+              [
+                679,
+                61,
+                6
+              ],
+              "=True)"
+            ]
+          ]
+        ],
+        [
+          692,
+          1,
+          [
+            [
+              [
+                692,
+                0,
+                17
+              ],
+              ", hero.cell",
+              [
+                692,
+                17,
+                12
+              ],
+              ", target_cell"
+            ]
+          ]
+        ],
+        [
+          694,
+          1,
+          []
+        ],
+        [
+          828,
+          1,
+          [
+            "    # Capture targets before changing facing."
+          ]
+        ],
+        [
+          830,
+          0,
+          [
+            [
+              "        hi",
+              [
+                807,
+                13,
+                40
+              ]
+            ]
+          ]
+        ],
+        [
+          831,
+          1,
+          [
+            [
+              "        ",
+              [
+                757,
+                4,
+                11
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          920,
+          0,
+          [
+            [
+              "    ",
+              [
+                1227,
+                8,
+                20
+              ],
+              ""
+            ],
+            "        target.cell = start  # Retain the original cell after death."
+          ]
+        ],
+        [
+          923,
+          3,
+          [
+            [
+              "        _collision",
+              [
+                923,
+                16,
+                8
+              ],
+              "target",
+              [
+                923,
+                32,
+                13
+              ],
+              [
+                923,
+                71,
+                9
+              ],
+              [
+                821,
+                76,
+                22
+              ],
+              ")"
+            ]
+          ]
+        ],
+        [
+          940,
+          3,
+          [
+            [
+              "    _collision(state, agent, behind, outcom",
+              [
+                1628,
+                32,
+                27
+              ],
+              "synergy=False)"
+            ]
+          ]
+        ],
+        [
+          946,
+          5,
+          [
+            "def _collision(state, flying, obstacle, outcome, hero_credit, synergy=True):",
+            "    \"\"\"Resolve both sides of a collision.\"\"\"",
+            [
+              [
+                643,
+                4,
+                20
+              ],
+              "flying, obstacle, 1",
+              [
+                923,
+                69,
+                25
+              ],
+              ", synergy=synergy, hero_credit=hero_credit)"
+            ],
+            [
+              [
+                643,
+                4,
+                20
+              ],
+              "obstacle, flying, 1",
+              [
+                923,
+                69,
+                25
+              ],
+              ", synergy=synergy, hero_credit=hero_credit)"
+            ]
+          ]
+        ],
+        [
+          953,
+          1,
+          [
+            [
+              [
+                953,
+                0,
+                46
+              ],
+              ", *, origin=None):"
+            ]
+          ]
+        ],
+        [
+          960,
+          1,
+          [
+            [
+              [
+                960,
+                0,
+                15
+              ],
+              "(",
+              [
+                960,
+                15,
+                12
+              ],
+              "if origin is None else origin) ",
+              [
+                960,
+                27,
+                11
+              ]
+            ]
+          ]
+        ],
+        [
+          969,
+          2,
+          [
+            [
+              [
+                969,
+                0,
+                20
+              ],
+              [
+                1410,
+                59,
+                22
+              ],
+              [
+                969,
+                20,
+                7
+              ]
+            ],
+            [
+              [
+                970,
+                0,
+                32
+              ],
+              "None",
+              [
+                970,
+                40,
+                36
+              ],
+              "hero_credit=",
+              [
+                821,
+                76,
+                22
+              ],
+              ")"
+            ],
+            "",
+            "",
+            "def _units(state):",
+            "    \"\"\"Return delayed-effect owners in snapshot order.\"\"\"",
+            [
+              "    return [state.hero, *state.enemies] + ([state.soul]",
+              [
+                1063,
+                3,
+                18
+              ],
+              "not None else [])"
+            ],
+            "",
+            "",
+            [
+              "def _owner_index",
+              [
+                748,
+                14,
+                16
+              ],
+              "):"
+            ],
+            "    return next((i for i, unit in enumerate(_units(state)) if unit is attacker), -1)",
+            "",
+            "",
+            [
+              "def _replac",
+              [
+                1761,
+                10,
+                17
+              ],
+              "enemies, soul):"
+            ],
+            "    \"\"\"Remap effect owners by identity when the actor list changes.\"\"\"",
+            "    before = _units(state) if state.hazards else None",
+            "    state.enemies, state.soul = enemies, soul",
+            [
+              [
+                969,
+                8,
+                7
+              ],
+              "before:"
+            ],
+            "        current = {id(unit): i for i, unit in enumerate(_units(state))}",
+            "        owners = {i: current.get(id(unit), RETIRED_ENEMY if i and not unit.alive and not unit.inanimate",
+            "                                 and unit.kind != \"ShogunPhase1Boss\" else -1)",
+            "                  for i, unit in enumerate(before)}",
+            "        owners[RETIRED_ENEMY] = RETIRED_ENEMY",
+            "        remapped = []",
+            [
+              "        for h",
+              [
+                1114,
+                14,
+                17
+              ],
+              ":"
+            ],
+            "            old = h.get(\"owner\", -1)",
+            "            new = dict(h, owner=owners.get(old, -1))",
+            "            if new[\"owner\"] == RETIRED_ENEMY and old >= 0:",
+            "                new[\"ownerCell\"] = before[old].cell",
+            "            remapped.append(new)",
+            [
+              [
+                1073,
+                0,
+                24
+              ],
+              "remapped"
+            ]
+          ]
+        ],
+        [
+          978,
+          1,
+          [
+            [
+              "        wall = ",
+              [
+                978,
+                29,
+                76
+              ]
+            ],
+            [
+              "        _replac",
+              [
+                1761,
+                10,
+                17
+              ],
+              "state.enemies + [wall], state.soul)"
+            ]
+          ]
+        ],
+        [
+          986,
+          1,
+          [
+            [
+              "    child = ",
+              [
+                986,
+                25,
+                51
+              ]
+            ],
+            [
+              "    _replac",
+              [
+                1761,
+                10,
+                17
+              ],
+              "state.enemies + [child], state.soul)"
+            ],
+            "",
+            "",
+            [
+              "def _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome):"
+            ],
+            "    \"\"\"Resolve pending arrivals before the next tile.\"\"\"",
+            "    for cell in outcome._pending_progeny:",
+            [
+              "        ",
+              [
+                1480,
+                4,
+                19
+              ],
+              ""
+            ],
+            [
+              860,
+              0,
+              17
+            ],
+            [
+              632,
+              0,
+              40
+            ],
+            [
+              "           ",
+              [
+                981,
+                3,
+                27
+              ]
+            ],
+            [
+              "        elif \"Progeny spawn timing\"",
+              [
+                1155,
+                49,
+                26
+              ]
+            ],
+            [
+              "           ",
+              [
+                1155,
+                56,
+                18
+              ],
+              ".append(\"Progeny spawn timing\")"
+            ],
+            "    outcome._pending_progeny.clear()"
+          ]
+        ],
+        [
+          1018,
+          2,
+          [
+            [
+              "        _replac",
+              [
+                1761,
+                10,
+                16
+              ],
+              [
+                1019,
+                7,
+                14
+              ],
+              " + [soul], None)"
+            ]
+          ]
+        ],
+        [
+          1028,
+          0,
+          [
+            [
+              "    soul.intent_effect ",
+              [
+                1145,
+                22,
+                17
+              ],
+              "if choice.tile == \"Summon\" else None"
+            ],
+            [
+              "    if choice",
+              [
+                413,
+                16,
+                21
+              ],
+              " and choice.tile ==",
+              [
+                22,
+                69,
+                17
+              ],
+              ":"
+            ],
+            "        # Schedule the warning before resolving the attack.",
+            "        even, odd = list(range(0, state.cells, 2)), list(range(1, state.cells, 2))",
+            [
+              [
+                1073,
+                0,
+                52
+              ],
+              "3, \"owner\": _owner_index(state, soul),"
+            ],
+            "                                          \"groups\": [[], even, odd, even]}]"
+          ]
+        ],
+        [
+          1036,
+          0,
+          [
+            [
+              [
+                1480,
+                0,
+                22
+              ],
+              " or",
+              [
+                1049,
+                6,
+                22
+              ]
+            ],
+            [
+              660,
+              0,
+              14
+            ]
+          ]
+        ],
+        [
+          1041,
+          2,
+          [
+            [
+              "        _replace_",
+              [
+                1041,
+                14,
+                7
+              ],
+              "(state,",
+              [
+                1041,
+                23,
+                44
+              ],
+              ", down)"
+            ]
+          ]
+        ],
+        [
+          1049,
+          2,
+          []
+        ],
+        [
+          1056,
+          0,
+          [
+            [
+              "                _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1057,
+          1,
+          [
+            [
+              [
+                1057,
+                0,
+                37
+              ],
+              [
+                1145,
+                4,
+                21
+              ],
+              [
+                1057,
+                55,
+                6
+              ],
+              [
+                1057,
+                62,
+                6
+              ],
+              "\" else 1"
+            ]
+          ]
+        ],
+        [
+          1061,
+          1,
+          [
+            [
+              "        effect = soul.intent_effect or (",
+              [
+                74,
+                43,
+                14
+              ],
+              " if",
+              [
+                1061,
+                57,
+                18
+              ],
+              " == \"Summon\" else",
+              [
+                1061,
+                76,
+                12
+              ]
+            ],
+            [
+              [
+                1061,
+                0,
+                77
+              ],
+              "effect))"
+            ]
+          ]
+        ],
+        [
+          1063,
+          1,
+          [
+            [
+              [
+                1063,
+                0,
+                25
+              ],
+              " and soul.alive:"
+            ]
+          ]
+        ],
+        [
+          1071,
+          1,
+          [
+            "        # Keep the grid order used by the bridge.",
+            [
+              [
+                1071,
+                0,
+                16
+              ],
+              "list(range(max(0, ",
+              [
+                1071,
+                29,
+                8
+              ],
+              "), min(",
+              [
+                1071,
+                67,
+                11
+              ],
+              ", cell + 2)))"
+            ]
+          ]
+        ],
+        [
+          1073,
+          1,
+          [
+            [
+              [
+                1073,
+                0,
+                103
+              ],
+              ","
+            ],
+            [
+              "                                          \"owner\": _owner_index",
+              [
+                748,
+                14,
+                16
+              ],
+              ")",
+              [
+                1385,
+                74,
+                27
+              ]
+            ]
+          ]
+        ],
+        [
+          1076,
+          1,
+          [
+            [
+              [
+                1076,
+                0,
+                71
+              ],
+              ", effect=\"None\","
+            ],
+            "                retired_enemy=False, owner_cell=None):"
+          ]
+        ],
+        [
+          1084,
+          1,
+          [
+            [
+              "        if retired_enemy and",
+              [
+                950,
+                38,
+                25
+              ],
+              "and not agent.inanimate:"
+            ],
+            [
+              "            damag",
+              [
+                1569,
+                12,
+                25
+              ]
+            ],
+            [
+              [
                 1084,
                 0,
-                68
+                58
               ],
-              "False)"
+              "directional=False,"
+            ],
+            "                 retired_cell=owner_cell if retired_enemy else None)",
+            "        if effect != \"None\":",
+            [
+              "            hit_effec",
+              [
+                1084,
+                15,
+                26
+              ],
+              "effect",
+              [
+                1084,
+                47,
+                9
+              ],
+              ")"
+            ]
+          ]
+        ],
+        [
+          1094,
+          1,
+          [
+            [
+              [
+                1094,
+                0,
+                100
+              ],
+              ","
+            ],
+            [
+              "                                          \"owner\": _owner_index",
+              [
+                748,
+                14,
+                16
+              ],
+              ")}]"
+            ]
+          ]
+        ],
+        [
+          1108,
+          1,
+          [
+            [
+              [
+                1108,
+                0,
+                82
+              ],
+              ","
+            ],
+            [
+              "                                          \"owner\": _owner_index",
+              [
+                748,
+                14,
+                16
+              ],
+              ")}]"
+            ]
+          ]
+        ],
+        [
+          1114,
+          0,
+          [
+            "    units = _units(state)"
+          ]
+        ],
+        [
+          1115,
+          0,
+          [
+            [
+              "    ",
+              [
+                1480,
+                0,
+                22
+              ],
+              " or",
+              [
+                1049,
+                6,
+                22
+              ]
+            ],
+            [
+              860,
+              0,
+              17
+            ],
+            "        owner = hazard.get(\"owner\", -1)",
+            "        attacker = units[owner] if type(owner) is int and 0 <= owner < len(units) else None"
+          ]
+        ],
+        [
+          1116,
+          0,
+          [
+            [
+              "        if not",
+              [
+                1117,
+                69,
+                31
+              ],
+              " and not hazard.get(\"arrows\") and len(cells) >= 2:"
+            ],
+            "            # Resolve the center first without mutating shared groups.",
+            "            cells = sorted(cells)",
+            "            if len(cells) > 2 or cells[0] != 0:",
+            "                cells[0], cells[1] = cells[1], cells[0]"
+          ]
+        ],
+        [
+          1117,
+          1,
+          [
+            [
+              [
+                1117,
+                0,
+                31
+              ],
+              "attacker",
+              [
+                1117,
+                35,
+                65
+              ],
+              ","
+            ],
+            "                        hazard.get(\"effect\", \"None\"), owner == RETIRED_ENEMY, hazard.get(\"ownerCell\"))"
+          ]
+        ],
+        [
+          1120,
+          1,
+          [
+            [
+              [
+                1120,
+                0,
+                19
+              ],
+              " []",
+              [
+                1480,
+                3,
+                19
+              ],
+              " else",
+              [
+                1120,
+                19,
+                34
+              ]
+            ],
+            [
+              "    _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1124,
+          1,
+          [
+            "    \"\"\"Apply status effects in snapshot order before delayed attacks.\"\"\""
+          ]
+        ],
+        [
+          1129,
+          0,
+          [
+            "        agent.ice = max(0, agent.ice - 1)",
+            [
+              "    _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1144,
+          0,
+          [
+            [
+              "    _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1145,
+          1,
+          [
+            [
+              [
+                1145,
+                0,
+                57
+              ],
+              " and attacker.ice <= 1:"
+            ]
+          ]
+        ],
+        [
+          1147,
+          0,
+          [
+            [
+              "        _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1153,
+          0,
+          [
+            [
+              1210,
+              0,
+              30
+            ],
+            [
+              [
+                1211,
+                0,
+                32
+              ],
+              "attacker.cell"
+            ],
+            [
+              1212,
+              0,
+              51
+            ]
+          ]
+        ],
+        [
+          1210,
+          3,
+          []
+        ],
+        [
+          1280,
+          0,
+          [
+            [
+              "        _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)  # Resolve pending arrivals before moving."
+            ]
+          ]
+        ],
+        [
+          1284,
+          0,
+          [
+            [
+              "            ",
+              [
+                1210,
+                4,
+                26
+              ],
+              ""
+            ],
+            [
+              "                ",
+              [
+                1149,
+                8,
+                20
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          1302,
+          0,
+          [
+            [
+              "        _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1304,
+          0,
+          [
+            "",
+            "",
+            [
+              "def _",
+              [
+                1523,
+                12,
+                14
+              ]
+            ],
+            [
+              [
+                284,
+                8,
+                29
+              ],
+              "freezable:"
+            ],
+            [
+              "        ",
+              [
+                1347,
+                16,
+                21
+              ],
+              ""
+            ],
+            [
+              "        ",
+              [
+                1354,
+                52,
+                20
+              ],
+              "tile_to_play = \"Wait\", None"
+            ]
+          ]
+        ],
+        [
+          1317,
+          3,
+          [
+            [
+              [
+                1317,
+                0,
+                6
+              ],
+              [
+                1317,
+                23,
+                45
+              ],
+              ":"
+            ],
+            [
+              "        _freeze(",
+              [
+                1319,
+                8,
+                6
+              ],
+              ")"
+            ]
+          ]
+        ],
+        [
+          1340,
+          0,
+          [
+            [
+              "        if state.overflow_guard and",
+              [
+                1340,
+                34,
+                23
+              ],
+              " > hero.max_hp:"
+            ],
+            [
+              "            ",
+              [
+                1342,
+                8,
+                18
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          1346,
+          3,
+          [
+            "            _freeze(enemy)"
+          ]
+        ],
+        [
+          1396,
+          3,
+          [
+            [
+              "    \"\"\"Resolve traps for new occupants. Pass",
+              [
+                1398,
+                42,
+                14
+              ],
+              "cell is unmodel",
+              [
+                1398,
+                104,
+                6
+              ]
+            ]
+          ]
+        ],
+        [
+          1404,
+          1,
+          [
+            [
+              [
+                1404,
+                0,
+                24
+              ],
+              "None",
+              [
+                1404,
+                34,
+                34
+              ],
+              "hero_credit",
+              [
+                1404,
+                77,
+                6
+              ]
+            ]
+          ]
+        ],
+        [
+          1406,
+          0,
+          [
+            [
+              "    _arrive",
+              [
+                981,
+                9,
+                16
+              ],
+              "outcome)"
+            ]
+          ]
+        ],
+        [
+          1442,
+          1,
+          [
+            [
+              [
+                1442,
+                0,
+                69
+              ],
+              ", *, synergy=True, directional=None,"
+            ],
+            "             hero_credit=None, retired_cell=None):"
+          ]
+        ],
+        [
+          1445,
+          1,
+          [
+            [
+              [
+                1445,
+                0,
+                6
+              ],
+              [
+                1227,
+                10,
+                17
+              ],
+              " or",
+              [
+                1445,
+                6,
+                24
+              ]
+            ]
+          ]
+        ],
+        [
+          1447,
+          0,
+          [
+            "    retaliate = False",
+            [
+              [
+                1622,
+                0,
+                24
+              ],
+              "horns",
+              [
+                1168,
+                33,
+                33
+              ]
+            ],
+            [
+              "        if",
+              [
+                1567,
+                20,
+                34
+              ],
+              ".kind =",
+              [
+                91,
+                5,
+                21
+              ],
+              ":"
+            ],
+            [
+              "            retaliate = any(t",
+              [
+                1054,
+                21,
+                23
+              ],
+              " for t in attacker.queue)"
+            ],
+            [
+              462,
+              0,
+              13
+            ],
+            [
+              "        ",
+              [
+                1099,
+                0,
+                26
+              ],
+              " if",
+              [
+                1567,
+                20,
+                22
+              ],
+              "else retired_cell"
+            ],
+            [
+              "            retaliate = origin is not None and ",
+              [
+                921,
+                35,
+                18
+              ],
+              "origin) == 1"
+            ],
+            "    # Track scoring credit separately from the source used for reactions.",
+            "    if hero_credit is None:",
+            [
+              "        hero_credit =",
+              [
+                821,
+                75,
+                23
+              ]
+            ],
+            "    # Count contact before applying damage modifiers.",
+            [
+              [
+                1603,
+                0,
+                27
+              ],
+              " and not",
+              [
+                1448,
+                6,
+                15
+              ]
+            ],
+            "        outcome.hero_hits += 1",
+            "    # Preserve the collision flag on reflection.",
+            [
+              "    if (",
+              [
+                1603,
+                7,
+                20
+              ],
+              " and state.karma and not target.shield and value > 0"
+            ],
+            [
+              "           ",
+              [
+                1168,
+                34,
+                21
+              ],
+              [
+                1567,
+                37,
+                25
+              ],
+              "target):"
+            ],
+            [
+              [
+                643,
+                0,
+                24
+              ],
+              "None, attacker",
+              [
+                1233,
+                40,
+                16
+              ],
+              ", collision)"
+            ],
+            [
+              1227,
+              0,
+              28
+            ],
+            [
+              1040,
+              0,
+              18
+            ]
+          ]
+        ],
+        [
+          1450,
+          1,
+          [
+            [
+              "        ",
+              [
+                1603,
+                4,
+                24
+              ],
+              ""
+            ],
+            [
+              [
+                1451,
+                0,
+                26
+              ],
+              "_breaks += 1"
+            ],
+            [
+              "        elif hero_credit",
+              [
+                1450,
+                33,
+                32
+              ]
+            ]
+          ]
+        ],
+        [
+          1454,
+          1,
+          [
+            [
+              [
+                1454,
+                0,
+                70
+              ],
+              ", synergy=synergy",
+              [
+                364,
+                50,
+                15
+              ],
+              "irectional,"
+            ],
+            "                    hero_credit=hero_credit)"
+          ]
+        ],
+        [
+          1458,
+          0,
+          [
+            "    if retaliate:",
+            [
+              "        if",
+              [
+                1567,
+                20,
+                21
+              ],
+              ":"
+            ],
+            [
+              "    ",
+              [
+                643,
+                0,
+                24
+              ],
+              "Non",
+              [
+                915,
+                13,
+                19
+              ],
+              ".retaliation, outcome)"
+            ],
+            [
+              "    ",
+              [
+                1234,
+                0,
+                26
+              ],
+              "Non",
+              [
+                915,
+                13,
+                19
+              ],
+              ".retaliation_",
+              [
+                1234,
+                51,
+                16
+              ]
+            ],
+            [
+              "        elif target.retaliation_",
+              [
+                1321,
+                7,
+                22
+              ]
+            ],
+            [
+              "           ",
+              [
+                953,
+                3,
+                18
+              ],
+              "None, None, outcome, origin=retired_cell)"
+            ]
+          ]
+        ],
+        [
+          1467,
+          1,
+          [
+            [
+              1766,
+              0,
+              27
+            ],
+            [
+              438,
+              0,
+              20
+            ],
+            [
+              [
+                1467,
+                0,
+                10
+              ],
+              [
+                1467,
+                26,
+                72
+              ]
+            ]
+          ]
+        ],
+        [
+          1474,
+          0,
+          [
+            "        # Resolve removal effects separately from the combo streak.",
+            [
+              [
+                1859,
+                0,
+                26
+              ],
+              "Warden\":"
+            ],
+            [
+              "    ",
+              [
+                1632,
+                0,
+                23
+              ],
+              "enemy, outcome)"
+            ]
+          ]
+        ],
+        [
+          1480,
+          0,
+          [
+            [
+              1049,
+              0,
+              28
+            ],
+            [
+              581,
+              0,
+              20
             ]
           ]
         ],
@@ -3813,7 +7472,139 @@
           0,
           [
             "    if state.sato_room:",
-            "        return False  # Sato leaves the board between duels."
+            [
+              581,
+              0,
+              20
+            ]
+          ]
+        ],
+        [
+          1505,
+          3,
+          [
+            [
+              [
+                1505,
+                0,
+                72
+              ],
+              ":"
+            ],
+            [
+              "        if",
+              [
+                1506,
+                7,
+                15
+              ],
+              [
+                1505,
+                91,
+                20
+              ]
+            ],
+            [
+              "            ",
+              [
+                1506,
+                8,
+                18
+              ],
+              ""
+            ],
+            [
+              "            ",
+              [
+                1507,
+                8,
+                19
+              ],
+              ""
+            ],
+            [
+              "        elif ",
+              [
+                1506,
+                8,
+                6
+              ],
+              "overflow_guard:"
+            ],
+            [
+              "    ",
+              [
+                1506,
+                0,
+                19
+              ],
+              "shield = True"
+            ]
+          ]
+        ],
+        [
+          1523,
+          4,
+          []
+        ],
+        [
+          1529,
+          1,
+          [
+            [
+              [
+                1529,
+                0,
+                81
+              ],
+              "_",
+              [
+                1529,
+                81,
+                7
+              ]
+            ]
+          ]
+        ],
+        [
+          1566,
+          1,
+          [
+            [
+              [
+                1566,
+                0,
+                72
+              ],
+              ", *, synergy=True, directional=None,"
+            ],
+            "                hero_credit=None):",
+            "    if hero_credit is None:",
+            [
+              "        hero_credit =",
+              [
+                821,
+                75,
+                23
+              ]
+            ],
+            [
+              "    if collision",
+              [
+                1317,
+                39,
+                29
+              ],
+              ":"
+            ],
+            [
+              [
+                1579,
+                0,
+                24
+              ],
+              "hikara_bonus"
+            ]
           ]
         ],
         [
@@ -3831,6 +7622,672 @@
                 1599,
                 51,
                 27
+              ]
+            ]
+          ]
+        ],
+        [
+          1570,
+          18,
+          [
+            [
+              [
+                1583,
+                0,
+                34
+              ],
+              "synergy:"
+            ],
+            [
+              "        distance =",
+              [
+                1577,
+                15,
+                33
+              ]
+            ],
+            [
+              "        start ",
+              [
+                1579,
+                15,
+                8
+              ],
+              [
+                214,
+                4,
+                15
+              ]
+            ],
+            [
+              "        if distance",
+              [
+                1571,
+                84,
+                20
+              ]
+            ],
+            [
+              "            ",
+              [
+                1572,
+                8,
+                27
+              ],
+              ""
+            ],
+            [
+              [
+                1587,
+                0,
+                11
+              ],
+              "target is not ",
+              [
+                1587,
+                11,
+                6
+              ],
+              "hero and ",
+              [
+                1587,
+                39,
+                6
+              ],
+              "=",
+              [
+                762,
+                9,
+                15
+              ],
+              ":"
+            ],
+            "            if distance == 1:",
+            [
+              "                ",
+              [
+                1579,
+                8,
+                26
+              ],
+              ""
+            ],
+            [
+              "            if start =",
+              [
+                905,
+                11,
+                24
+              ],
+              ":"
+            ],
+            [
+              "        ",
+              [
+                1579,
+                0,
+                24
+              ],
+              "entral",
+              [
+                1579,
+                28,
+                6
+              ]
+            ],
+            [
+              "        if",
+              [
+                1584,
+                16,
+                12
+              ],
+              "active:"
+            ],
+            [
+              "            ",
+              [
+                1584,
+                8,
+                25
+              ],
+              ""
+            ],
+            [
+              "        if",
+              [
+                1584,
+                16,
+                7
+              ],
+              "boosted:"
+            ],
+            [
+              "            ",
+              [
+                1590,
+                8,
+                28
+              ],
+              ""
+            ],
+            "        if directional is None:",
+            [
+              "            directional ",
+              [
+                1579,
+                15,
+                8
+              ],
+              [
+                215,
+                4,
+                16
+              ]
+            ],
+            [
+              "    ",
+              [
+                1576,
+                0,
+                8
+              ],
+              "directional",
+              [
+                1576,
+                30,
+                18
+              ],
+              [
+                1576,
+                70,
+                29
+              ],
+              " and start is not None"
+            ],
+            [
+              "               ",
+              [
+                1587,
+                33,
+                46
+              ],
+              "):"
+            ]
+          ]
+        ],
+        [
+          1589,
+          2,
+          [
+            [
+              [
+                1589,
+                0,
+                7
+              ],
+              "target",
+              [
+                1589,
+                15,
+                19
+              ],
+              "state.iron_ski",
+              [
+                1589,
+                46,
+                6
+              ],
+              "value > 1:"
+            ],
+            [
+              1286,
+              0,
+              18
+            ]
+          ]
+        ],
+        [
+          1594,
+          1,
+          [
+            [
+              [
+                1594,
+                0,
+                7
+              ],
+              "(",
+              [
+                1594,
+                7,
+                22
+              ],
+              " or",
+              [
+                1509,
+                31,
+                18
+              ],
+              ")",
+              [
+                1594,
+                29,
+                24
+              ]
+            ]
+          ]
+        ],
+        [
+          1602,
+          1,
+          [
+            [
+              "        outcome._pending",
+              [
+                1602,
+                13,
+                8
+              ],
+              ".append(",
+              [
+                1602,
+                29,
+                12
+              ]
+            ]
+          ]
+        ],
+        [
+          1605,
+          4,
+          [
+            "        # Record damage before checking for revival.",
+            [
+              [
+                1607,
+                0,
+                10
+              ],
+              [
+                1607,
+                36,
+                16
+              ],
+              "(",
+              [
+                1607,
+                52,
+                12
+              ],
+              " or state.feather):"
+            ],
+            [
+              "    ",
+              [
+                1607,
+                0,
+                26
+              ],
+              [
+                1608,
+                19,
+                6
+              ],
+              ":"
+            ],
+            [
+              "                ",
+              [
+                1457,
+                12,
+                20
+              ],
+              ""
+            ],
+            [
+              "        ",
+              [
+                1522,
+                0,
+                22
+              ],
+              "blood:"
+            ],
+            [
+              "                ",
+              [
+                1466,
+                4,
+                27
+              ],
+              ""
+            ],
+            "                    _freeze(enemy)",
+            [
+              "        if not",
+              [
+                1608,
+                11,
+                8
+              ],
+              [
+                1505,
+                67,
+                16
+              ],
+              "feather:"
+            ],
+            "            state.feather = False",
+            [
+              [
+                1608,
+                0,
+                19
+              ],
+              "hp = target.max_hp = (target.max_hp + 1) // 2"
+            ],
+            "            outcome.revived += 1"
+          ]
+        ],
+        [
+          1610,
+          1,
+          [
+            [
+              [
+                1610,
+                0,
+                11
+              ],
+              "hero_credit:"
+            ]
+          ]
+        ],
+        [
+          1612,
+          1,
+          [
+            [
+              [
+                1612,
+                0,
+                9
+              ],
+              "hero_credit:"
+            ]
+          ]
+        ],
+        [
+          1627,
+          0,
+          [
+            [
+              "                ",
+              [
+                1600,
+                8,
+                26
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          1628,
+          1,
+          [
+            [
+              [
+                1628,
+                0,
+                35
+              ],
+              "hero_credit",
+              [
+                1628,
+                57,
+                10
+              ]
+            ]
+          ]
+        ],
+        [
+          1630,
+          1,
+          [
+            [
+              [
+                1630,
+                0,
+                27
+              ],
+              "hero_credit",
+              [
+                1630,
+                49,
+                10
+              ]
+            ]
+          ]
+        ],
+        [
+          1641,
+          1,
+          [
+            [
+              [
+                1641,
+                0,
+                66
+              ],
+              ", synergy=False)"
+            ]
+          ]
+        ],
+        [
+          1645,
+          5,
+          [
+            "    \"\"\"Resolve chained blasts after freeing the source cell.\"\"\"",
+            "    if warden.first_turn:",
+            [
+              660,
+              0,
+              14
+            ],
+            [
+              [
+                1649,
+                0,
+                45
+              ],
+              [
+                1649,
+                58,
+                6
+              ]
+            ]
+          ]
+        ],
+        [
+          1673,
+          0,
+          [
+            [
+              "        ",
+              [
+                1049,
+                4,
+                24
+              ],
+              ""
+            ],
+            [
+              860,
+              0,
+              17
+            ]
+          ]
+        ],
+        [
+          1687,
+          1,
+          []
+        ],
+        [
+          1697,
+          0,
+          [
+            "    hero.action = action.kind"
+          ]
+        ],
+        [
+          1715,
+          0,
+          [
+            [
+              [
+                1211,
+                0,
+                29
+              ],
+              ",",
+              [
+                1212,
+                7,
+                26
+              ],
+              "hero.cell, True"
+            ]
+          ]
+        ],
+        [
+          1728,
+          2,
+          [
+            "    \"\"\"Use the occupancy at the time of this move.\"\"\""
+          ]
+        ],
+        [
+          1736,
+          6,
+          []
+        ],
+        [
+          1743,
+          5,
+          [
+            [
+              "    elif",
+              [
+                1744,
+                10,
+                26
+              ],
+              [
+                763,
+                45,
+                20
+              ],
+              [
+                1757,
+                26,
+                16
+              ]
+            ]
+          ]
+        ],
+        [
+          1749,
+          10,
+          []
+        ],
+        [
+          1768,
+          0,
+          [
+            "        # Respect an explicit replacement intent during the final frozen turn.",
+            "        if enemy.ice > 1:",
+            [
+              "            ",
+              [
+                1348,
+                16,
+                21
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          1779,
+          4,
+          [
+            [
+              [
+                1779,
+                0,
+                19
+              ],
+              "not ",
+              [
+                1779,
+                19,
+                11
+              ],
+              " or enemy.ice > 1 or",
+              [
+                1049,
+                6,
+                22
+              ]
+            ],
+            "                    break",
+            [
+              "                ",
+              [
+                1016,
+                8,
+                27
+              ],
+              ""
+            ],
+            [
+              "                ",
+              [
+                1781,
+                20,
+                43
+              ],
+              ""
+            ],
+            [
+              "                ",
+              [
+                1020,
+                8,
+                36
+              ],
+              ""
+            ]
+          ]
+        ],
+        [
+          1784,
+          1,
+          [
+            [
+              [
+                1784,
+                0,
+                20
+              ],
+              " 0 if enemy.ice > 1 else",
+              [
+                1784,
+                20,
+                52
               ]
             ]
           ]
@@ -3870,13 +8327,13 @@
               "= \"Summon\"))"
             ],
             [
-              "                effect ",
+              "                effect = enemy.intent_effect or (",
               [
-                1145,
-                22,
-                17
+                74,
+                43,
+                14
               ],
-              "if doubled else enemy.elite"
+              " if doubled else enemy.elite)"
             ],
             [
               [
@@ -3885,6 +8342,50 @@
                 89
               ],
               "ffect))"
+            ]
+          ]
+        ],
+        [
+          1798,
+          0,
+          [
+            [
+              "   ",
+              [
+                1583,
+                72,
+                18
+              ],
+              " = False"
+            ],
+            [
+              "    state.",
+              [
+                431,
+                4,
+                20
+              ]
+            ]
+          ]
+        ],
+        [
+          1804,
+          1,
+          [
+            [
+              "    _replace_",
+              [
+                1804,
+                10,
+                7
+              ],
+              "(state,",
+              [
+                1804,
+                19,
+                68
+              ],
+              ", state.soul)"
             ]
           ]
         ],
@@ -3931,16 +8432,42 @@
           ]
         ],
         [
+          1822,
+          1,
+          []
+        ],
+        [
           1837,
           0,
           [
             [
+              "        enemy.intent_effect = (",
+              [
+                74,
+                43,
+                14
+              ],
               [
                 1859,
-                0,
-                26
+                7,
+                19
               ],
-              "Shinobi\" and choice",
+              "ReiBoss\" and",
+              [
+                408,
+                7,
+                17
+              ]
+            ],
+            "                               and choice.tile == \"Summon\" else None)",
+            [
+              "    ",
+              [
+                1735,
+                0,
+                21
+              ],
+              "(\"Shinobi\", \"Warden\") and choice",
               [
                 413,
                 16,
@@ -3955,6 +8482,118 @@
                 30
               ],
               "choice.tile"
+            ]
+          ]
+        ],
+        [
+          1850,
+          0,
+          [
+            [
+              1852,
+              0,
+              48
+            ]
+          ]
+        ],
+        [
+          1852,
+          1,
+          []
+        ]
+      ]
+    },
+    "solver/evaluator.py": {
+      "sha256": "89feafe7da5265f0c0ce524e6ef52ce84d822c7da9aea9724e2b3737d340caa1",
+      "result": "5460c906e7470cd5f74bd6e154cff620bd645f68e42a74352d000251c1fd7be3",
+      "edits": [
+        [
+          193,
+          1,
+          [
+            [
+              [
+                193,
+                0,
+                7
+              ],
+              "inal",
+              [
+                193,
+                24,
+                10
+              ],
+              " for longer lines, evaluated jus",
+              [
+                193,
+                53,
+                24
+              ],
+              [
+                193,
+                92,
+                20
+              ]
+            ]
+          ]
+        ],
+        [
+          608,
+          1,
+          [
+            [
+              [
+                608,
+                0,
+                54
+              ],
+              [
+                608,
+                97,
+                6
+              ],
+              "encourage walking into danger."
+            ]
+          ]
+        ],
+        [
+          616,
+          2,
+          [
+            [
+              "    Both forms",
+              [
+                616,
+                10,
+                6
+              ],
+              [
+                616,
+                17,
+                26
+              ],
+              ". The escape value measures the advantage of a",
+              [
+                616,
+                58,
+                11
+              ],
+              ".\"\"\""
+            ]
+          ]
+        ],
+        [
+          913,
+          2,
+          [
+            [
+              "    as even a poorly ranked move may become useful with a potion",
+              [
+                914,
+                42,
+                31
+              ],
+              "."
             ]
           ]
         ]
