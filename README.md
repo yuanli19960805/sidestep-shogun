@@ -4,7 +4,7 @@
 
 **你決定去哪裡、買什麼、拿哪把武器。戰鬥交給顯卡。**
 
-**v10.1.0 · Meikyō（明鏡）**　修正戰鬥演算法，依顯卡與戰況調整搜尋量。找到不用消耗品的無傷勝法時，會保留這條路線。
+**v10.1.1 · Meikyō（明鏡）**　提高 CUDA 搜尋容量上限。當顯存充足時，SM 數量較多的顯卡可以同時探索更多路線。
 
 《將軍對決》Windows 版的回合制戰鬥求解器。按一次 **F9** 開始自動戰鬥，再按一次暫停。每次出手都會重新讀取棋盤、敵人的意圖、武器冷卻、換位、護盾與可見道具。
 
@@ -21,7 +21,7 @@
 需要 Steam 的 Windows x64 版《將軍對決》、可使用 CUDA 12 的 NVIDIA 顯卡及驅動程式、Windows PowerShell 5.1 和 .NET Framework 4.x 的 C# 編譯器。首次安裝需要網路。安裝器會取得獨立的 Python 與 NVIDIA NVRTC，不必自行設定 Python、CUDA Toolkit 或環境變數。沒有 CPU 戰鬥求解器。
 
 1. 先從 Steam 開啟一次遊戲，再關閉遊戲。
-2. 下載 **[sidestep-shogun-v10.1.0.zip](https://github.com/yuanli19960805/sidestep-shogun/releases/download/v10.1.0/sidestep-shogun-v10.1.0.zip)**，完整解壓縮到可寫入的資料夾。
+2. 下載 **[sidestep-shogun-v10.1.1.zip](https://github.com/yuanli19960805/sidestep-shogun/releases/download/v10.1.1/sidestep-shogun-v10.1.1.zip)**，完整解壓縮到可寫入的資料夾。
 3. 雙擊 **`Check.cmd`** 確認遊戲位置、現有載入器及顯卡。若想直接安裝，可跳過這步。
 4. 雙擊 **`Install.cmd`**。等到畫面顯示 GPU 試算及檔案驗證通過，再從 Steam 或 **`Start.cmd`** 開啟遊戲。
 5. 進入戰鬥，按 **F9**。開關與錯誤訊息記在 `BepInEx/LogOutput.log`，盤面與決策記在 `BepInEx/sidestep/runtime/state.jsonl`。
@@ -65,7 +65,7 @@
 
 ## 移除、更新及舊版
 
-- **從 v9.0.0、v10.0.0 或 v10.0.1 更新**時，關閉遊戲，解壓新版後執行 `Install.cmd`。安裝器會核對並更新先前安裝的檔案，保留本機紀錄。
+- **從 v9.0.0、v10.0.0、v10.0.1 或 v10.1.0 更新**時，關閉遊戲，解壓新版後執行 `Install.cmd`。安裝器會核對並更新先前安裝的檔案，保留本機紀錄。
 - **移除**時關閉遊戲，執行 `Uninstall.cmd`。會核對安裝記錄，保留玩家存檔、設定與本機紀錄。其他外掛仍使用的載入器會保留。
 - **已有同名舊版外掛**時預設停下。確認要替換的是舊版求解器後，可在解壓縮的資料夾開啟 PowerShell 執行下列指令。會備份同名外掛，移除時還原。請勿同時載入兩個 State Logger。
 

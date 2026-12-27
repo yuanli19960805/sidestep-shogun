@@ -135,13 +135,39 @@ class Host(unittest.TestCase):
                 self.assertEqual(solver.storage_slots(sms, total * gib, free * gib), slots)
                 fields = dict(solver.output_layout(slots)._fields_)
                 self.assertEqual(fields["plans"]._length_, 8 * slots)
-        for bad in (2048, 6144, 65536):
+        for bad in (2048, 6144, solver.MAX_SLOTS + 1, solver.MAX_SLOTS * 2):
             with self.assertRaises(ValueError):
                 solver.output_layout(bad)
         self.assertEqual(solver.hardware_unit(20, (4, 3, 6), 8192), 20 * 3 * 64)
         self.assertEqual(solver.hardware_unit(20, (), 8192), 20 * 4 * 64)
         self.assertEqual(solver.hardware_unit(20, (0, 3), 8192), 20 * 4 * 64)
         self.assertEqual(solver.hardware_unit(40, (8, 6), 8192), 8192)
+
+    def test_large_sm_counts_and_memory_limits(self):
+        gib = 1 << 30
+        self.assertEqual(solver.MAX_SLOTS, 1 << 26)
+        for sms, total, free, slots, unit in (
+                (10, 3, 2, 4096, 2560),
+                (128, 24, 20, 32768, 32768),
+                (129, 32, 24, 65536, 33024),
+                (170, 32, 24, 65536, 43520),
+                (170, 32, 7, 65536, 43520),
+                (170, 32, 6, 32768, 32768),
+                (170, 32, 2, 16384, 16384),
+                (170, 12, 10, 32768, 32768),
+                (300, 64, 32, 131072, 76800)):
+            with self.subTest(sms=sms, total=total, free=free):
+                size = solver.storage_slots(sms, total * gib, free * gib)
+                self.assertEqual(size, slots)
+                self.assertEqual(solver.hardware_unit(sms, (5, 4, 6, 4), size), unit)
+                self.assertLessEqual(unit, size)
+        # Inspect the type only. Constructing an instance would allocate the entire buffer.
+        for slots in (65536, solver.MAX_SLOTS):
+            fields = dict(solver.output_layout(slots)._fields_)
+            self.assertEqual(fields["plans"]._length_, 8 * slots)
+            self.assertEqual(fields["table"]._length_, 16 * slots)
+            self.assertEqual(fields["pair_table"]._length_, 16 * slots)
+            self.assertLess(16 * slots, 1 << 31)
 
     def test_saved_win_survives_item_override(self):
         for code, name in enumerate(solver.POTION[1:], 1):

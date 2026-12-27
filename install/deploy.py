@@ -15,7 +15,7 @@ RECEIPT = META + "/install.json"
 PLUGIN_FILES = {"BepInEx/plugins/" + f for f in PLUGINS}
 SOLVER_FILES = {name.split("/", 1)[1] for name in BRIDGE | LOCAL_SOURCES if name.startswith("solver/")}
 ID = "sidestep-shogun/1"  # Receipt schema, kept stable for upgrades from 1.0.0.
-RELEASE = "10.1.0"
+RELEASE = "10.1.1"
 KERNEL_CACHE = re.compile(re.escape(RUNTIME) + r"/solver/cuda_search_sm[0-9]+-[0-9a-f]{12}\.cubin")
 
 

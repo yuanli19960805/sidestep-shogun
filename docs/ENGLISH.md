@@ -13,7 +13,7 @@ This community project targets the Windows x64 Steam release of *Shogun Showdown
 ## Play
 
 1. Launch the game once through Steam, then close it.
-2. Download **[sidestep-shogun-v10.1.0.zip](https://github.com/yuanli19960805/sidestep-shogun/releases/download/v10.1.0/sidestep-shogun-v10.1.0.zip)** and extract it to a writable folder.
+2. Download **[sidestep-shogun-v10.1.1.zip](https://github.com/yuanli19960805/sidestep-shogun/releases/download/v10.1.1/sidestep-shogun-v10.1.1.zip)** and extract it to a writable folder.
 3. Run `Check.cmd` for a read-only game check, then `Install.cmd` for a local build, a real GPU smoke test and installation. The first run needs internet access. Drag the game folder onto the CMD file if detection fails or finds multiple copies.
 4. Open the game through Steam or `Start.cmd`. Press **F9** to start automatic combat and press it again to stop. To enable combat on launch, create a desktop shortcut to `Start.cmd` and append a space and `/auto` to its target.
 
@@ -21,7 +21,7 @@ You control every route choice, shop visit, reward and upgrade. The worker runs 
 
 ## Search and limits
 
-**v10.1.0 · Meikyō** updates combat decisions and sizes the search for the GPU and the current board.
+**v10.1.1 · Meikyō** raises the CUDA search capacity so GPUs with more streaming multiprocessors (SMs) can explore more routes when memory allows.
 
 The solver prioritizes survival and a damage-free win. Among verified damage-free wins it minimizes consumables used, shields broken, turns, commands and tile loads, in that order. If an item-free win is available, it will keep the item even when spending it would save a shield or finish sooner. When it cannot find a damage-free win, it prioritizes fewer hits, then less health lost.
 
@@ -35,7 +35,7 @@ The runtime recognizes enabled BepInEx and Unity Mod Manager entries. It disting
 
 ## Manage
 
-To upgrade from v9.0.0, v10.0.0 or v10.0.1, close the game and run the new `Install.cmd`. Close the game before running `Uninstall.cmd`. A compatible BepInEx 5 installation is reused. Existing conflicting files cause a stop. If you have verified the two older solver plug-ins and want to replace them with local backups, run this in the extracted folder.
+To upgrade from v9.0.0, v10.0.0, v10.0.1 or v10.1.0, close the game and run the new `Install.cmd`. Close the game before running `Uninstall.cmd`. A compatible BepInEx 5 installation is reused. Existing conflicting files cause a stop. If you have verified the two older solver plug-ins and want to replace them with local backups, run this in the extracted folder.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -Mode Install -ReplaceLegacy

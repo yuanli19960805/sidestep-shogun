@@ -27,11 +27,11 @@ STANDARD_DEPTH = 12
 GENERAL_PASSES = 8
 BLOCK_THREADS = 64
 DEFAULT_SLOTS = 4096   # Also used by the rescue frontier.
-MAX_SLOTS = 32768
+MAX_SLOTS = 67108864
 NORMAL_UNITS = 2
 DANGER_UNITS = 8
 ACTION_CAP = 2 * DEPTH
-VERSION = "CUDA 10.1.0"
+VERSION = "CUDA 10.1.1"
 try:
     from sidestep_worker import report_progress
 except ImportError:

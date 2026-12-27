@@ -314,6 +314,9 @@ class Fixture(unittest.TestCase):
     def test_upgrade_v10_patch_receipt(self):
         self.check_upgrade_from("10.0.1")
 
+    def test_upgrade_v101_receipt(self):
+        self.check_upgrade_from("10.1.0")
+
     def test_reuse_matching_runtime_kernel_only_on_reinstall(self):
         image = RUNTIME + "/solver/cuda_search_sm80-222222222222.cubin"
         path = put(self.game, image, b"compiled image")
