@@ -42,7 +42,7 @@ enum Template { U_UNKNOWN, U_KATANA, U_SPEAR, U_SWIRL, U_ARROW, U_VOLLEY, U_CHAR
     U_HAMMER, U_TOSS, U_BARRICADE, U_PATIENCE, U_MIRROR, U_BOMB, U_WAVE_LEFT, U_WAVE_RIGHT,
     U_MAKU, U_BARRAGE, U_NAGIBOKU, U_TRIAD, U_PULSE, U_TETSUBO, U_TWIN_DRAW, U_SHADOW_DASH, U_KUNAI, U_SUISEI, U_KAMA, U_COUNT };
 
-struct Attack { int kind, value, first, direction, effect, target, count, offsets[RANGE]; };
+struct Attack { int kind, value, first, direction, effect, target, count, offsets[RANGE]; unsigned reach; };
 struct Shot { int id, value, target, effect; };
 enum { FREE_BLADE = 2, FRESH_FREE_COPY = -2 };
 // Track the physical copy in flight.
@@ -226,7 +226,28 @@ __device__ int run(const Board& b, int cell, int dir) {
     while (inside(b, cell + dir) && at(b, cell + dir) < 0) cell += dir;
     return cell;
 }
+// A range miss excludes only this direct strike on the current board.
+// Do not skip the rest of a volley, movement, hazards or status processing.
+__device__ bool range_possible(const Unit& actor,const Attack& a,int cell) {
+    if (!a.reach || (actor.facing!=1 && actor.facing!=-1)) return true;
+    int bit=CELLS-1+(cell-actor.cell)*actor.facing;
+    return (unsigned)bit<2*CELLS-1 && (a.reach&(1u<<bit));
+}
 __device__ int targets(const Board& b, int who, const Attack& a, int* out) {
+    const Unit& actor=b.units[who];
+    if ((a.reach&(1u<<(2*CELLS))) && a.count>=3 && (actor.facing==1 || actor.facing==-1)) {
+        // Only for exactly [1,...,n] with first-target blocking. Stable
+        // actor order also preserves at() when two entities share a cell.
+        int nearest=a.count+1, found=-1;
+        for (int i=0;i<b.count;++i) {
+            const Unit& u=b.units[i];
+            int delta=(u.cell-actor.cell)*actor.facing;
+            if (delta>0 && delta<nearest && on_board(u)) { nearest=delta; found=i; }
+        }
+        if (found<0) return 0;
+        out[0]=found;
+        return 1;
+    }
     int n = 0;
     for (int j = 0; j < a.count; ++j) {
         int i = at(b, b.units[who].cell + b.units[who].facing * a.offsets[j]);
@@ -1016,6 +1037,14 @@ __device__ void fire_one(const Input& p, Board& b, int who, Shot shot, bool mono
     }
     const Attack& a = p.defs[shot.id];
     Unit& actor = b.units[who];
+    if (who && a.kind==DIRECT && a.reach && !named(p,shot.id,U_VOLLEY)) {
+        // A hit on a non-hero can still trigger an explosion or retaliation.
+        // Recheck actual occupancy after every displacement and double hit.
+        bool possible=false;
+        for (int i=0;i<b.count && !possible;++i)
+            possible=on_board(b.units[i]) && range_possible(actor,a,b.units[i].cell);
+        if (!possible) return;
+    }
     if ((actor.kind == SATO || actor.kind == KABUKAI) && a.kind == MIRROR_COPY) return;
     if (actor.kind == SATO && a.kind == MAKU_TILE) {
         b.unknown|=16;
@@ -1786,9 +1815,11 @@ __device__ bool threatening(const Input& p, const Board& b, int i, int to, bool 
         } else if (p.defs[s.id].kind == TWIN_DRAW) {
             if (twin_draw(p, b, i, to) >= 0) return true;
         } else {
+            const Attack& a=p.defs[s.id];
+            if (to<0 || to>=b.count || !range_possible(actor,a,b.units[to].cell)) continue;
             int hits[RANGE];
-            int n = targets(b, i, p.defs[s.id], hits);
-            for (int k = 0; k < n; ++k) if (hits[k] == to) return true;
+            int n=targets(b,i,a,hits);
+            for (int k=0;k<n;++k) if (hits[k]==to) return true;
         }
     }
     return false;
@@ -3567,23 +3598,27 @@ __device__ void copy_probe(Board& dst,const Board& src) {
 struct Choices {
     const Input& p; const Board& board; int wanted, seen, count;
     Rated best[6]; Rated requested; unsigned seed; MoveCode sampled; int trials, seek, watch;
-    __device__ __noinline__ void operator()(MoveCode move) {
+    __device__ __noinline__ bool rate(MoveCode move,Rated& choice,int& calls) const {
         Board next; copy_probe(next,board); Events e = {};
         // A rollout must choose from visible state alone.
         next.scenario = 0; next.stream=0;
-        ++trials;
+        ++calls;
         step(p, next, move, e, !watch);
-        if (!acceptable(next, move, e)) return;
+        if (!acceptable(next, move, e)) return false;
         int score = position(next) + 24 * e.damage + 58 * e.kills + e.shields * 8 + e.reload * 8 + e.heal * 45 +
             (next.won || (next.count == 1 && next.wave_landed && !(next.units[0].flags & SATO_ROOM)) ? 500 : 0);
         if (seek) score+=approach_value(board,next,seek);
         // Check whether removing cover exposes the next attack.
         if (watch && !e.hits && !e.lost && !e.revived && !finished(next) && !next.chance_count &&
             exposed(next) && !(p.free_flip && move.kind==FLIP)) {
-            int risk=best_committed_risk(p,next,trials);
+            int risk=best_committed_risk(p,next,calls);
             if (risk && risk!=UNKNOWN_RISK) score-=(risk>=DEATH_RISK ? 12000 : 3500);
         }
-        Rated choice = {move, score, immediate_health_risk(next, e), e.shield_breaks, e.hits};
+        choice = {move, score, immediate_health_risk(next, e), e.shield_breaks, e.hits};
+        return true;
+    }
+    __device__ void admit_step(const Rated& choice) {
+        MoveCode move=choice.move;
         if (seen++ == wanted) requested = choice;
         if (random_number(seed) % seen == 0) sampled = move;
         int n = lo(count, 5);
@@ -3591,6 +3626,16 @@ struct Choices {
         while (n && better_step(choice, best[n - 1])) { best[n] = best[n - 1]; --n; }
         best[n] = choice;
         count = lo(6, count + 1);
+    }
+    __device__ void operator()(MoveCode move) {
+        Rated choice;
+        if (rate(move,choice,trials)) admit_step(choice);
+    }
+    __device__ MoveCode pick(bool greedy,unsigned draw) const {
+        int rank=greedy || draw<42 ? 0 : draw<64 ? 1 : draw<77 ? 2 : draw<86 ? 3 : draw<93 ? 4 : 5;
+        if (wanted>=0 && wanted<seen) return requested.move;
+        if (!greedy && draw>=95) return sampled;
+        return best[lo(rank,count-1)].move;
     }
 };
 __device__ void potion(const Input& p, Board& b, int option) {
@@ -3695,6 +3740,12 @@ struct CountMoves {
     }
 };
 __device__ bool makes_progress(const Plan& p) { return p.clear || p.progress > 0; }
+// Progress is measured in paid turns. A missing hit at a short cutoff must
+// never outrank a real hit on a longer line.
+__device__ int progress_turn(const Plan& a) {
+    return makes_progress(a) && a.first_progress>0 && a.first_progress<=hi(1,a.turns)
+        ? a.first_progress : DEPTH+1;
+}
 // A wave boundary leaves the rest of the fight unresolved.
 // Take maxima across outcomes and add only successive events on the same branch.
 // Saturate each cost independently to prevent carry into higher priorities.
@@ -3763,13 +3814,28 @@ __device__ int command_tie(const Plan& a,const Plan& b) {
     int d=command_count(b)-command_count(a);
     return d ? d : equip_count(b)-equip_count(a);
 }
-// For clean wins minimize uses, broken shields, paid turns, commands and loads, in order.
+// For clean wins minimize uses, broken shields, commands, loads and paid turns, in order.
 __device__ int compare_cost(const Plan& a,const Plan& b) {
     if (a.uses!=b.uses) return b.uses-a.uses;
     const int left=protected_shields(a), right=protected_shields(b);
     if (left!=right) return right-left;
-    if (a.turns!=b.turns) return b.turns-a.turns;
-    return command_tie(a,b);
+    const int effort=command_tie(a,b);
+    return effort ? effort : b.turns-a.turns;
+}
+// Optimistic cost of an unfinished line: later actions cannot undo a
+// contact, dose, shield break, command, tile submission or elapsed turn.
+// Never charge for a future paid turn: a free move can finish the fight.
+__device__ bool beyond_finish(const Plan& p,const Plan& win) {
+    if (!win.length || !clean_win(win) || p.complete || p.split) return false;
+    if (p.hits || p.lost || p.revived) return true;
+    if (p.uses!=win.uses) return p.uses>win.uses;
+    int shields=protected_shields(win);
+    if (p.shield_breaks!=shields) return p.shield_breaks>shields;
+    int least=p.length+p.uses+1, limit=command_count(win);
+    if (least!=limit) return least>limit;
+    int equips=equip_count(win);
+    if (p.policy_equips!=equips) return p.policy_equips>equips;
+    return p.turns>win.turns;
 }
 __device__ int compare_plan(const Plan& a, const Plan& b, bool progress, bool leaf=false) {
     // Compare suffixes only within a single observation.
@@ -3849,6 +3915,24 @@ __device__ void guard_win(Output& o) {
         o.runner=o.best;
         o.best=o.certified;
     }
+}
+// Reject a postponement only for an unresolved plan of comparable safety.
+// A proven finish, a real saving or a safer reply can always supersede it.
+__device__ bool defers_progress(const Plan& a,const Plan& b,int due,int first=-1) {
+    if (!due || !b.alive || !b.length || a.complete || a.clear || a.potion==DICE ||
+        b.potion==DICE || b.reply_partial) return false;
+    int when=first>=0 ? hi(1,first) : progress_turn(a);
+    if (when<=due || when<=progress_turn(b)) return false;
+    if (a.revived<b.revived || a.hits<b.hits || a.lost<b.lost ||
+        a.shield_breaks<b.shield_breaks || a.uses<b.uses ||
+        a.first_revived<b.first_revived || a.first_hits<b.first_hits ||
+        a.first_lost<b.first_lost || a.first_shield_breaks<b.first_shield_breaks ||
+        protected_cost(a)<protected_cost(b) || compare_chance(a,b)>0) return false;
+    return true;
+}
+__device__ int progress_window(const HybridReport& h) {
+    return (h.idle>=2 || h.stalled_guard || (h.remaining>0 && h.remaining<DEPTH-h.idle))
+        ? hi(1,h.remaining) : 0;
 }
 __device__ bool same_prefix(const Plan& a, const Plan& b, int length) {
     if (a.potion != b.potion) return false;
@@ -4111,7 +4195,16 @@ enum { BASE_WIDTH=2048, RESCUE_WIDTH=4096, RESCUE_EDGES=49152,
        TRIPLES=DICE*DICE*DICE, BIG_SETS=64, OPEN_SETS=TRIPLES+BIG_SETS*6 };
 static_assert(ROUTES>=RESCUE_WIDTH && ROOTS<=2*ROUTES, "shared work storage");
 struct RiskEdge { int parent, extra; MoveCode move; };
+// risk_merge enumerates legal replies once to compute the offsets. Keep
+// a bounded prefix of that exact list for the next layer. A later ordinal
+// is regenerated in the same order, never dropped or approximated.
+enum { CACHED_REPLIES=64 };
+struct ReplyCache {
+    unsigned short moves[CACHED_REPLIES];
+    int doses[CACHED_REPLIES];
+};
 struct RiskWork {
+    ReplyCache replies[RESCUE_WIDTH];
     Plan base;
     unsigned long long picks[RESCUE_WIDTH];
     int ends[RESCUE_WIDTH], counts[RESCUE_WIDTH];
@@ -4164,7 +4257,7 @@ struct Work {
     Plan prior, seeds[3];
     int seed_count, matched;
     RiskWork rescue;
-    int scout, stalled, due;
+    int scout, stalled, due, window;
     Plan confirmed, trial;
     Seconds seconds[ROOTS];
 };
@@ -4239,7 +4332,7 @@ __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
     w.prior = q.hint;
     w.seed_count=w.matched=0;
     w.repeat = q.force_progress;
-    w.scout=w.stalled=0; w.due=q.depth;
+    w.scout=w.stalled=w.window=0; w.due=q.depth;
     if (q.seq < 0 || q.turn < 0) return;
     int hp=0, shield=0;
     const Board& b=q.data.board;
@@ -4254,6 +4347,16 @@ __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
         h.size=h.head=h.repeating=h.stalled=0;
         h.deadline=0;
         if (rewind) h.previous.length=0;
+    } else if (q.seq>h.last_seq) {
+        // The preceding search can end in any publisher. Learn its final
+        // choice here, after validating the actual transition. Free commands
+        // do not spend a turn. A reveal invalidates the old commitment.
+        int eta=progress_turn(h.previous);
+        if (!w.matched || q.turn>h.turn+1) h.deadline=0;
+        else if (!h.previous.complete && !h.previous.boundary && eta<=DEPTH) {
+            int promised=h.turn+eta;
+            h.deadline=h.deadline ? lo(h.deadline,promised) : promised;
+        }
     }
     if (!h.size || h.last_seq!=q.seq) {
         if (h.size && q.turn>h.turn) h.stalled+=q.turn-h.turn;
@@ -4268,8 +4371,10 @@ __device__ void journal_begin(const Request& q, Journal& h, Work& w) {
     }
     w.repeat |= h.repeating;
     w.stalled=h.stalled;
-    w.due=lo(q.depth,hi(1,DEPTH-h.stalled));
-    if (h.deadline>0) w.due=lo(w.due,hi(1,h.deadline-q.turn));
+    int left=hi(1,DEPTH-h.stalled);
+    if (h.deadline>0) left=lo(left,hi(1,h.deadline-q.turn));
+    if (w.repeat || h.stalled>=2 || h.deadline>0) w.window=left;
+    w.due=lo(q.depth,left);
     const Plan& old=h.previous;
     if (!w.prior.length && w.matched) {
         int played=-1;
@@ -4431,6 +4536,7 @@ __device__ void allocate_search(Request& q,const Work& w,Output& o) {
     x.requested=q.budget;
     x.idle=w.stalled;
     x.remaining=hi(0,DEPTH-w.stalled);
+    if (w.window) x.remaining=lo(x.remaining,w.window);
     x.stalled_guard=w.repeat;
     x.nominal=q.depth;
     q.budget=lo(q.budget,ROUTES);
@@ -4454,6 +4560,11 @@ __device__ void allocate_search(Request& q,const Work& w,Output& o) {
     bool longer=exposed || w.repeat || w.stalled>=8 || (b.units[0].hp<=2 && hp>6);
     if (q.adaptive && longer)
         q.depth=hi(q.depth,lo(14,MAIN_LIMIT));
+    // After two non-productive turns compare all openings at the existing
+    // extended depth. Otherwise the only timely route can disappear when
+    // just the finalists are extended. Keep the hardware route cap unchanged.
+    if (q.adaptive && (w.stalled>=2 || (w.stalled && w.window && w.due<=3)) &&
+        !b.statue_mode) q.depth=MAIN_LIMIT;
     x.tier=tier;
     x.nominal=q.depth;
 }
@@ -4728,10 +4839,66 @@ __device__ int planned_response(const Input& p,const Board& b,const Plan& r,int 
     return best;
 }
 
+// Expensive finalists also check the opponent's committed response. Let
+// neighbouring threads score their alternatives, then fold in legal order.
+// Each group keeps one logical trajectory, including its own random stream.
+#if defined(__CUDA_ARCH__)
+enum { REVIEW_WIDTH=8 };
+static_assert(REVIEW_WIDTH>0 && 32%REVIEW_WIDTH==0, "invalid review group");
+__device__ bool aligned_block() {
+    return blockDim.x<=64 && !(blockDim.x%32);
+}
+// Use surplus resident threads on small batches. Logical IDs, decision
+// order and random streams stay unchanged across both execution modes.
+__device__ bool cooperative(int jobs) {
+    return aligned_block() && jobs>0 && jobs<=(int)(gridDim.x*blockDim.x);
+}
+struct ReviewMove {
+    int wanted, count;
+    MoveCode move;
+    __device__ void operator()(MoveCode m) {
+        if (count++==wanted) move=m;
+    }
+};
+struct ReviewScore { Rated value; int valid,calls; };
+__device__ __noinline__ int review_moves(Choices& v,bool flip,bool greedy,unsigned draw) {
+    __shared__ ReviewScore scored[64];
+    int lane=threadIdx.x%REVIEW_WIDTH, start=threadIdx.x-lane;
+    unsigned mask=(0xffffffffu>>(32-REVIEW_WIDTH))<<(start&31);
+    ReviewScore& slot=scored[threadIdx.x];
+    int offset=0,n;
+    do {
+        ReviewMove item={offset+lane,0,{}};
+        legal(v.board,item,flip);
+        n=lo(REVIEW_WIDTH,item.count-offset);
+        if (lane<n) {
+            int calls=0;
+            Rated choice;
+            slot.valid=v.rate(item.move,choice,calls);
+            if (slot.valid) slot.value=choice;
+            slot.calls=calls;
+        }
+        __syncwarp(mask);
+        if (!lane) {
+            for (int i=0;i<n;++i) {
+                const ReviewScore& a=scored[start+i];
+                v.trials+=a.calls;
+                if (a.valid) v.admit_step(a.value);
+            }
+        }
+        __syncwarp(mask);
+        offset+=REVIEW_WIDTH;
+    } while (n==REVIEW_WIDTH);
+    int result=!lane && v.count ? (int)save_move(v.pick(greedy,draw)) : -1;
+    return __shfl_sync(mask,result,0,REVIEW_WIDTH);
+}
+#endif
+
 __device__ __noinline__ void advance_line(const Input& p,const Openings* pools,Lane& f,int until,int target,
-                                         const Plan* hint,int force_count,bool strict,const Work* cache=0) {
+                                         const Plan* hint,int force_count,bool strict,const Work* cache=0,bool grouped=false,const Plan* bound=nullptr) {
     Board& b=f.board; Plan& r=f.plan;
     while (!finished(b) && !b.invalid && r.turns<until && r.length<ACTIONS) {
+        if (bound && beyond_finish(r,*bound)) { b.invalid=1; break; }
         int k=r.length;
         bool admitted=hint && k<force_count;
         // Preserve omissions and revalidate inventory throughout a forced prefix.
@@ -4766,13 +4933,19 @@ __device__ __noinline__ void advance_line(const Input& p,const Openings* pools,L
                     move=saved_move(cache->seconds[cache->roots[r.root]].commands[wanted]);
                 } else {
                     Choices v={p,b,wanted,0,0,{},{},selector,{},0,f.seek,watch};
-                    legal(b,v,!free_turn);
+#if defined(__CUDA_ARCH__)
+                    if (grouped) {
+                        int packed=review_moves(v,!free_turn,f.greedy,draw);
+                        if (packed<0) { f.trials+=v.trials; b.invalid=1; break; }
+                        move=saved_move((unsigned short)packed);
+                    } else
+#endif
+                    {
+                        legal(b,v,!free_turn);
+                        if (!v.count) { f.trials+=v.trials; b.invalid=1; break; }
+                        move=v.pick(f.greedy,draw);
+                    }
                     f.trials+=v.trials;
-                    if (!v.count) { b.invalid=1; break; }
-                    int rank=f.greedy || draw<42 ? 0 : draw<64 ? 1 : draw<77 ? 2 : draw<86 ? 3 : draw<93 ? 4 : 5;
-                    if (wanted>=0 && wanted<v.seen) move=v.requested.move;
-                    else if (!f.greedy && draw>=95) move=v.sampled;
-                    else move=v.best[lo(rank,v.count-1)].move;
                 }
             }
         }
@@ -4800,9 +4973,7 @@ __device__ unsigned route_seed(int id,int phase,int batch) {
 __device__ int pair_slot(int i,int n,int pairs) {
     return (int)((long long)i*pairs/n);
 }
-extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work* w,Output* o) {
-    int id=blockIdx.x*blockDim.x+threadIdx.x;
-    if (id>=w->n) return;
+__device__ void seed_line(const Request* req,const Openings* pools,Work* w,Output* o,int id,bool grouped) {
     int second=-1,root;
     const int lane=id;
     const int start=w->firsts;
@@ -4819,23 +4990,47 @@ extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work
         root=nth_pair(*w,slot,second);
     } else root=w->jobs[lane%w->firsts];
     int idx=w->n-id-1;
-    bool use_hint=!batch && !protect && idx<=w->seed_count && w->prior_root>=0;
-    const Plan* seed=use_hint && idx?&w->seeds[idx-1]:&w->prior;
+    // Re-evaluate several continuations of a pending commitment, varying the
+    // prefix length and the rollout. Never displace unique opening pairs or
+    // carry a hint beyond its first reveal.
+    bool retry=w->window && w->window<=3 && w->matched && !protect && idx>w->seed_count &&
+               w->prior_root>=0 && w->prior.length>0 && !(idx&7);
+    bool use_hint=retry || (!batch && !protect && idx<=w->seed_count && w->prior_root>=0);
+    int hint_index=use_hint && !retry ? idx:0;
+    const Plan* seed=hint_index?&w->seeds[hint_index-1]:&w->prior;
     if (use_hint) {
-        root=idx?seed->root:w->prior_root;
+        root=hint_index?seed->root:w->prior_root;
         second=-1;
-        atomicAdd(&o->hybrid.warm_lanes,1);
+#if defined(__CUDA_ARCH__)
+        if (!grouped || !(threadIdx.x%REVIEW_WIDTH))
+#endif
+            atomicAdd(&o->hybrid.warm_lanes,1);
     }
     Lane f;
     start_line(req->data,f,root,second,generation,PRIMARY,!batch && lane<w->firsts,w->goal);
     f.protected_path=protect || use_hint || f.seek;
-    f.seed_index=use_hint ? idx:0;
+    f.seed_index=hint_index;
     f.forced=use_hint ? seed->length : 0;
+    if (retry && (idx&8)) f.forced=1+(int)(generation%(unsigned)f.forced);
     f.plan.continued=use_hint;
-    advance_line(req->data,pools,f,3,w->goal,seed,f.forced,false,w);
+    advance_line(req->data,pools,f,3,w->goal,seed,f.forced,false,w,grouped);
+#if defined(__CUDA_ARCH__)
+    if (grouped && threadIdx.x%REVIEW_WIDTH) return;
+#endif
     atomicAdd(&o->transitions,f.trials);
     f.trials=0;
     w->lanes[0][id]=f;
+}
+extern "C" __global__ void v8_seed(const Request* req,const Openings* pools,Work* w,Output* o) {
+    int id=blockIdx.x*blockDim.x+threadIdx.x;
+#if defined(__CUDA_ARCH__)
+    if (w->combos && cooperative(w->n)) {
+        for (int lane=id;lane<w->n*REVIEW_WIDTH;lane+=gridDim.x*blockDim.x)
+            seed_line(req,pools,w,o,lane/REVIEW_WIDTH,true);
+        return;
+    }
+#endif
+    if (id<w->n) seed_line(req,pools,w,o,id,false);
 }
 // Protect opening representatives while pruning partial routes in small groups.
 __device__ bool better_partial(const Lane& a,const Lane& b) {
@@ -4847,9 +5042,7 @@ __device__ bool better_partial(const Lane& a,const Lane& b) {
     int x=a.plan.score+position(a.board), y=b.plan.score+position(b.board);
     return x>y;
 }
-extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Work* w,Output* o,int stage) {
-    int id=blockIdx.x*blockDim.x+threadIdx.x;
-    if (id>=w->n) return;
+__device__ void layer_line(const Request* req,const Openings* pools,Work* w,Output* o,int stage,int id,bool grouped) {
     const Lane* source=w->lanes[stage];
     const Lane& own=source[id];
     int pick=id;
@@ -4867,11 +5060,17 @@ extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Wor
     if (pick!=id) {
         f.protected_path=f.greedy=f.forced=f.plan.continued=0;
         f.rng=route_seed(id,stage+4,w->batch);
-        atomicAdd(&o->beam_promotions,1);
+#if defined(__CUDA_ARCH__)
+        if (!grouped || !(threadIdx.x%REVIEW_WIDTH))
+#endif
+            atomicAdd(&o->beam_promotions,1);
     }
     int until=stage==0 ? 6 : w->goal;
     const Plan* seed=f.seed_index ? &w->seeds[f.seed_index-1]:&w->prior;
-    advance_line(req->data,pools,f,until,w->goal,seed,f.forced,false);
+    advance_line(req->data,pools,f,until,w->goal,seed,f.forced,false,nullptr,grouped);
+#if defined(__CUDA_ARCH__)
+    if (grouped && threadIdx.x%REVIEW_WIDTH) return;
+#endif
     atomicAdd(&o->transitions,f.trials); f.trials=0;
     if (!stage) w->lanes[1][id]=f;
     else {
@@ -4881,6 +5080,19 @@ extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Wor
         w->coin[id]=f.greedy;
         w->seek[id]=f.seek; w->item_mode[id]=f.item_mode;
     }
+}
+
+
+extern "C" __global__ void v8_layer(const Request* req,const Openings* pools,Work* w,Output* o,int stage) {
+    int id=blockIdx.x*blockDim.x+threadIdx.x;
+#if defined(__CUDA_ARCH__)
+    if (cooperative(w->n)) {
+        for (int lane=id;lane<w->n*REVIEW_WIDTH;lane+=gridDim.x*blockDim.x)
+            layer_line(req,pools,w,o,stage,lane/REVIEW_WIDTH,true);
+        return;
+    }
+#endif
+    if (id<w->n) layer_line(req,pools,w,o,stage,id,false);
 }
 
 
@@ -4944,9 +5156,7 @@ extern "C" __global__ void v8_reserve(Work* w,Output* o) {
         o->roots_truncated=hi(0,w->firsts-w->root_cursor);
     }
 }
-extern "C" __global__ void v8_outcomes(const Request* req,const Openings* pools,Work* w,Output* o) {
-    int id=blockIdx.x*blockDim.x+threadIdx.x;
-    if (id>=w->extra) return;
+__device__ void outcome_line(const Request* req,const Openings* pools,Work* w,Output* o,int id,bool grouped) {
     Partner job=w->siblings[id];
     const Plan& canonical=w->rows[job.parent];
     Lane branch;
@@ -4954,8 +5164,10 @@ extern "C" __global__ void v8_outcomes(const Request* req,const Openings* pools,
     if (w->phase==EXTEND && job.parent>=128) branch.stage=PRIMARY;
     branch.board.scenario=job.outcome;
     branch.seek=w->seek[job.parent]; branch.item_mode=w->item_mode[job.parent];
-    // Replay the shared prefix through the reveal before branching.
-    advance_line(req->data,pools,branch,w->goal,w->goal,&canonical,canonical.split,true);
+    advance_line(req->data,pools,branch,w->goal,w->goal,&canonical,canonical.split,true,nullptr,grouped);
+#if defined(__CUDA_ARCH__)
+    if (grouped && threadIdx.x%REVIEW_WIDTH) return;
+#endif
     close_line(req->data,branch,w->goal);
     atomicAdd(&o->transitions,branch.trials);
     branch.plan.scenario_index=job.outcome;
@@ -4963,6 +5175,17 @@ extern "C" __global__ void v8_outcomes(const Request* req,const Openings* pools,
     // Conditional branches can have different numbers of outcomes.
     else if (branch.plan.span!=canonical.span) branch.plan.model_unknown|=8;
     w->rows[w->n+id]=branch.plan;
+}
+extern "C" __global__ void v8_outcomes(const Request* req,const Openings* pools,Work* w,Output* o) {
+    int id=blockIdx.x*blockDim.x+threadIdx.x;
+#if defined(__CUDA_ARCH__)
+    if (cooperative(w->extra)) {
+        for (int lane=id;lane<w->extra*REVIEW_WIDTH;lane+=gridDim.x*blockDim.x)
+            outcome_line(req,pools,w,o,lane/REVIEW_WIDTH,true);
+        return;
+    }
+#endif
+    if (id<w->extra) outcome_line(req,pools,w,o,id,false);
 }
 __device__ int admit(Work& w,Output& o,const Plan& p) {
     int at=find_slot(p,o.table,o.plans,false);
@@ -5022,6 +5245,7 @@ __device__ int reduce_outcomes(Work* w,Output* o,int i,Plan* copy) {
     long long mean_score=(long long)first.score*mass;
     long long hits=(long long)first.hits*mass, lost=(long long)first.lost*mass;
     int complete=first.complete, clear=first.clear, progress=makes_progress(first);
+    int latest=progress_turn(first);
     bool resolved=span>1 && solved_unhurt(first) && first.scenario_index==0;
     int max_uses=first.uses, max_shields=first.shield_breaks, max_turns=first.turns;
     int max_commands=command_count(first), max_equips=resolved?equip_count(first):0;
@@ -5047,6 +5271,7 @@ __device__ int reduce_outcomes(Work* w,Output* o,int i,Plan* copy) {
             }
         }
         complete&=sibling.complete; clear&=sibling.clear; progress&=makes_progress(sibling);
+        latest=hi(latest,progress_turn(sibling));
         int weight=sibling.draw_mass<0 ? 0 : (w->combos>=3 ? sibling.draw_mass : (w->combos==1));
         mass=mass && weight ? mass+weight : 0;
         clean+=unhurt(sibling)*weight;
@@ -5063,7 +5288,8 @@ __device__ int reduce_outcomes(Work* w,Output* o,int i,Plan* copy) {
     p.samples=span;
     p.model_unknown|=uncertain;
     p.complete=complete; p.clear=clear;
-    if (w->repeat && !progress) p.progress=0;
+    if ((w->repeat || w->window) && !progress) p.progress=0;
+    if (w->window && span>1 && !resolved && !clear) p.first_progress=latest;
     if (uncertain&(2|4|8|16|128|256)) p.complete=p.clear=0;
     p.clean_mass=p.hit_mass=0;
     // Uniform enumeration requires equal products across all leaves.
@@ -5216,9 +5442,7 @@ extern "C" __global__ void v8_schedule(const Request* req,Work* w,Output* o,int 
         o->rechecked=trials ? w->focus_n : 0;
     } else o->extension=w->n;
 }
-extern "C" __global__ void v8_focus(const Request* req,const Openings* pools,Work* w,Output* o) {
-    int id=blockIdx.x*blockDim.x+threadIdx.x;
-    if (id>=w->n) return;
+__device__ void focus_line(const Request* req,const Openings* pools,Work* w,Output* o,int id,bool grouped) {
     int k=id%w->focus_n, trial=id/w->focus_n;
     bool deep=w->phase==EXTEND;
     bool inherit=deep && trial>0 && trial%5!=4 && w->n_prefix[k]>0;
@@ -5255,13 +5479,27 @@ extern "C" __global__ void v8_focus(const Request* req,const Openings* pools,Wor
     Lane f;
     start_line(req->data,f,anchor.root,second,seed,w->phase,greedy,w->goal);
     if (deep && id>=128) f.stage=PRIMARY;
-    advance_line(req->data,pools,f,w->goal,w->goal,&anchor,forced,true,w);
+    advance_line(req->data,pools,f,w->goal,w->goal,&anchor,forced,true,w,grouped,o->certified.length?&o->certified:nullptr);
+#if defined(__CUDA_ARCH__)
+    if (grouped && threadIdx.x%REVIEW_WIDTH) return;
+#endif
     close_line(req->data,f,w->goal);
     atomicAdd(&o->transitions,f.trials);
     w->rows[id]=f.plan;
     w->policy[id]=f.search_id;
     w->coin[id]=f.greedy;
     w->seek[id]=f.seek; w->item_mode[id]=f.item_mode;
+}
+extern "C" __global__ void v8_focus(const Request* req,const Openings* pools,Work* w,Output* o) {
+    int id=blockIdx.x*blockDim.x+threadIdx.x;
+#if defined(__CUDA_ARCH__)
+    if (cooperative(w->n)) {
+        for (int lane=id;lane<w->n*REVIEW_WIDTH;lane+=gridDim.x*blockDim.x)
+            focus_line(req,pools,w,o,lane/REVIEW_WIDTH,true);
+        return;
+    }
+#endif
+    if (id<w->n) focus_line(req,pools,w,o,id,false);
 }
 extern "C" __global__ void v8_choose(const Request* req,Work* w,Output* o) {
     if (blockIdx.x || threadIdx.x || w->best<0) return;
@@ -5560,16 +5798,13 @@ __device__ void flag_extra(const Request& req,Work& w,Output& o,Journal& h) {
             x.reply_shield=risk&255;
         }
     }
-    if (req.seq>=0 && h.deadline>0 && !a.complete && !a.boundary &&
-        (!makes_progress(a) || a.first_progress>w.due)) x.flags|=X_DRIFT;
+    if (w.window && !a.complete && !a.boundary && progress_turn(a)>w.window)
+        x.flags|=X_DRIFT;
     if (exposed && (late || kowa || ready)) {
         x.cutoff=cutoff_reply(p,a,x);
         if (x.cutoff) x.flags|=X_REPLY;
     }
     if (!x.flags) return;
-    if (req.seq>=0 && h.deadline==0 && ((w.repeat && !a.boundary) ||
-                   (late && exposed) || kowa_cover(p,b)))
-        h.deadline=req.turn+req.depth;
     x.next_due=w.due;
     // Reserve a second command slot for a free action.
     x.target=DEPTH;
@@ -5619,30 +5854,33 @@ extern "C" __global__ void extra_probe(const Request* q,Work* w,Output* o,Journa
         if (q->seq>=0) remember_siblings(*o,*h);
     }
 }
-// Preserve progress across replans. A turn limit cannot justify an unsafe command.
+// The old suffix is only a hint. Check the full current pool for an equally
+// safe line that meets its progress turn, or the earliest feasible setup.
 __device__ void respect_window(Output& o) {
     HybridReport& h=o.hybrid;
     const Plan& old=o.best;
-    if (clean_win(old) || h.idle<DEPTH-MAIN_LIMIT || !old.alive || !old.length || old.potion==DICE) return;
-    int due=hi(1,h.remaining);
-    if (makes_progress(old) && old.first_progress<=due) return;
-    bool hard=h.idle>=DEPTH-1;
-    int index=-1,soon=makes_progress(old)?old.first_progress:DEPTH+2;
+    int due=progress_window(h);
+    if (!due || old.complete || old.clear || !old.alive || !old.length ||
+        old.potion==DICE || progress_turn(old)<=due) return;
+    bool hard=due==1;
+    int index=-1,soon=progress_turn(old);
     for (int i=0;i<o.count;++i) {
         const Plan& a=o.plans[i];
-        if (!a.length || !a.alive || a.revived>old.revived || !makes_progress(a) ||
-            a.reply_partial || a.split || a.response || a.light_cost || a.first_progress<=0 ||
-            a.first_progress>a.turns || (a.model_unknown&~(old.model_unknown|64)) ||
+        int first=progress_turn(a);
+        if (first>=progress_turn(old) || !a.length || !a.alive || a.potion==DICE ||
+            a.reply_partial || (a.split && (!a.span || a.samples<a.span)) ||
+            (a.model_unknown&~(old.model_unknown|64)) ||
             (!a.complete && !a.boundary && a.horizon<old.horizon)) continue;
-        if (solved_unhurt(old) && !solved_unhurt(a)) continue;
         if (a.revived>old.revived || a.hits>old.hits || a.lost>old.lost ||
+            a.first_revived>old.first_revived || a.first_hits>old.first_hits ||
+            a.first_lost>old.first_lost || a.first_shield_breaks>old.first_shield_breaks ||
+            a.uses>old.uses || compare_chance(a,old)<0 || compare_replies(a,old)<0 ||
             protected_cost(a)>protected_cost(old) || a.shield_breaks>old.shield_breaks ||
             (old.boundary && !a.boundary && !a.complete) ||
-            (old.split && !a.complete && !a.boundary)) continue;
-        if (!hard && a.first_progress>due) continue;
-        if (hard && (a.first_progress>soon || (index<0 && a.first_progress>=soon))) continue;
-        if (index<0 || (hard && a.first_progress<soon) || compare_plan(a,o.plans[index],true)>0) {
-            index=i; soon=a.first_progress;
+            (old.split && (!old.span || old.samples<old.span) && !a.complete && !a.boundary)) continue;
+        if (index<0 || (soon>due && first<soon) ||
+            ((first==soon || (first<=due && soon<=due)) && compare_plan(a,o.plans[index],true)>0)) {
+            index=i; soon=first;
         }
     }
     if (index>=0) {
@@ -5788,6 +6026,7 @@ __device__ bool rescue_comparable(const Plan& v,const Plan& base) {
 }
 __device__ void rescue_adopt(Output& out,const Plan& candidate) {
     if (!rescue_comparable(candidate,out.best) || !rescue_better(candidate,out.best,out.repeated)) return;
+    if (defers_progress(candidate,out.best,progress_window(out.hybrid))) return;
     out.runner=out.best;
     out.best=candidate;
     retain_win(out,out.best);
@@ -6021,7 +6260,12 @@ extern "C" __global__ void risk_begin(const Request* q,const Openings* pools,Wor
 struct RiskMoves {
     int wanted, count, extra, selected;
     MoveCode move;
+    ReplyCache* cache;
     __device__ void operator()(MoveCode m) {
+        if (cache && count<CACHED_REPLIES) {
+            cache->moves[count]=save_move(m);
+            cache->doses[count]=extra;
+        }
         if (count++==wanted) { move=m; selected=extra; }
     }
 };
@@ -6226,11 +6470,18 @@ extern "C" __global__ void risk_expand(const Request* q,const Openings* pools,Wo
             int j=rescue_parent(s,idx);
             if (j>=s.width) { ++skips; continue; }
             job.parent=j;
-            const Lane& parent=w->lanes[(level-1)&1][j];
-            RiskMoves v={idx-(j?s.ends[j-1]:0),0,0,-1,{}};
-            rescue_options(p,parent.board,parent.plan,v);
-            if (v.selected<0) { ++skips; continue; }
-            job.move=v.move; job.extra=v.selected;
+            int ordinal=idx-(j?s.ends[j-1]:0);
+            if ((unsigned)ordinal<CACHED_REPLIES && ordinal<s.counts[j]) {
+                const ReplyCache& reply=s.replies[j];
+                job.move=saved_move(reply.moves[ordinal]);
+                job.extra=reply.doses[ordinal];
+            } else {
+                const Lane& parent=w->lanes[(level-1)&1][j];
+                RiskMoves v={ordinal,0,0,-1,{},nullptr};
+                rescue_options(p,parent.board,parent.plan,v);
+                if (v.selected<0) { ++skips; continue; }
+                job.move=v.move; job.extra=v.selected;
+            }
         }
         Board b; Plan r;
         rescue_load(p,*w,level,job,b,r);
@@ -6290,6 +6541,10 @@ extern "C" __global__ void risk_expand(const Request* q,const Openings* pools,Wo
             continue;
         }
         if (r.length>=ACTIONS) { ++policy; continue; }
+        if ((o->certified.length && beyond_finish(r,o->certified)) ||
+            (w->scout && w->trial.length && beyond_finish(r,w->trial))) {
+            ++cuts; continue;
+        }
         // Apply the zero-injury constraint to this pass alone.
         if (w->scout==33 && !unhurt(r)) {
             ++policy; atomicAdd(&o->extra.safety_cuts,1); continue;
@@ -6422,8 +6677,22 @@ extern "C" __global__ void risk_keep(const Request* q,Work* w,int level) {
 __device__ __noinline__ bool identical_position(const Board& a,const Board& b) {
     const unsigned* x=(const unsigned*)&a;
     const unsigned* y=(const unsigned*)&b;
-    for (int k=0;k<(int)(sizeof(Board)/sizeof(unsigned));++k)
-        if (x[k]!=y[k]) return false;
+    // Reject common collisions before reading inactive storage. Compare
+    // every word on a match, issuing independent loads in fixed chunks.
+    if (a.count!=b.count || a.queued!=b.queued || a.potions!=b.potions ||
+        a.consumptions!=b.consumptions || a.free_flip_used!=b.free_flip_used ||
+        a.swap_charge!=b.swap_charge || a.lights!=b.lights || a.wave!=b.wave)
+        return false;
+    const int words=sizeof(Board)/sizeof(unsigned);
+    static_assert(sizeof(Board)%sizeof(unsigned)==0,"unaligned board");
+    int k=0;
+    for (;k+32<=words;k+=32) {
+        unsigned diff=0;
+#pragma unroll
+        for (int j=0;j<32;++j) diff|=x[k+j]^y[k+j];
+        if (diff) return false;
+    }
+    for (;k<words;++k) if (x[k]!=y[k]) return false;
     return true;
 }
 __device__ int equivalent_frontier(const Lane& a,const Lane& b,int left,int right) {
@@ -6468,7 +6737,7 @@ extern "C" __global__ void risk_merge(const Request* q,Work* w,Output* o,int lev
         atomicAdd(loser==2 ? &o->hybrid.dominated : &o->hybrid.merged,1);
         return;
     }
-    RiskMoves opts={-1,0,0,-1,{}};
+    RiskMoves opts={-1,0,0,-1,{},&s.replies[j]};
     rescue_options(q->data,node.board,node.plan,opts);
     s.counts[j]=opts.count;
 }
@@ -6505,7 +6774,8 @@ extern "C" __global__ void risk_advance(const Request* q,Work* w,Output* o,int l
             if (!(o->risk.cause&R_IWAO) || order>0) rescue_adopt(*o,v);
             else if (!order && v.alive && !v.urgent &&
                 !v.uses && !v.revived && !v.lost && !v.hits && !v.shield_breaks &&
-                (v.complete || (makes_progress(v) && v.turns>=s.base.horizon))) {
+                (v.complete || (makes_progress(v) && v.turns>=s.base.horizon)) &&
+                !defers_progress(v,o->best,w->window)) {
                 o->runner=o->best; o->best=v; o->risk.improved=1;
             }
         }
@@ -6550,13 +6820,10 @@ extern "C" __global__ void risk_advance(const Request* q,Work* w,Output* o,int l
             r.peak=hi(r.peak,kept);
         }
         const Plan& a=w->scout?w->trial:o->best;
-        // Only a verified finish may stop later graph nodes.
-        bool clean=a.length && a.complete && a.alive && !a.lost && !a.hits && !a.revived &&
-                   !a.shield_breaks && !a.uses && (!w->repeat || makes_progress(a));
-        bool done=clean && (kicks ? min_paid>=a.turns : q->data.free_flip ? (level+2)/2>=a.turns : level+1>=a.turns);
-        // Resolve command and load costs within equal paid turns.
-        if (done && clean_win(a) && min_paid<=a.turns &&
-            (min_paid<a.turns || level+2<=command_count(a))) done=false;
+        // Another layer requires at least one more command. At equal
+        // length it can still win on loads or paid turns, even with free moves.
+        bool done=a.length && clean_win(a) && !protected_shields(a) && !a.uses &&
+                  (!w->repeat || makes_progress(a)) && level+2>command_count(a);
         if (level+1>=(w->scout?ACTIONS:2*MAIN_LIMIT) || (!q->data.free_flip && level+1>=s.target)) done=true;
         s.total=done?0:total;
         s.n=lo(s.total,lo(RESCUE_EDGES,s.width*12));
@@ -6611,9 +6878,8 @@ __device__ bool should_replace(const Work& w,const ExtraReport& x,const Plan& a,
     const int risk=(x.flags&X_REPLY)?x.cutoff:0;
     const int baseline=b.lost+(risk/REVIVAL_RISK)*INJURY_RISK+risk%INJURY_RISK;
     const int baseline_hits=b.hits+(risk%REVIVAL_RISK)/INJURY_RISK;
-    if (w.stalled>=DEPTH-1 && makes_progress(b) && a.hits>=b.hits && a.lost>=b.lost &&
-        a.shield_breaks>=b.shield_breaks && (!makes_progress(a) || a.first_progress>b.first_progress))
-        return false;
+    int window=w.window ? w.window : (w.stalled>=DEPTH-1 ? 1:0);
+    if (!risk && defers_progress(a,b,window)) return false;
     bool deadlock=(x.flags&X_REPEAT) && w.stalled>=DEPTH && !makes_progress(b) &&
                   !b.boundary && !b.complete && makes_progress(a) && a.first_progress<=w.due;
     if (!deadlock && !(x.flags&X_REPLY)) {
@@ -6679,8 +6945,6 @@ extern "C" __global__ void extra_publish(const Request* q,const Openings* pools,
         const Plan& a=o->best;
         if (a.length && a.alive && makes_progress(a)) {
             h->previous=a;
-            if (h->deadline>0 && a.first_progress>0 && a.first_progress<=a.turns)
-                h->deadline=lo(h->deadline,q->turn+a.first_progress);
         } else h->previous.length=0;
         h->potion_count=a.potion && a.potion<DICE ? (q->held_count>>((a.potion-1)*4))&15 : 0;
         remember_siblings(*o,*h);
@@ -6722,10 +6986,8 @@ __device__ bool supplemental_better(const Plan& a,const Plan& b,const Output& o)
     // Require a response to every distinct draw.
     if (a.split && a.samples<a.span) return false;
     if ((o.extra.flags&(X_REPLY|X_LIGHT)) && !a.clear && !a.complete) return false;
-    if (o.hybrid.idle>=DEPTH-MAIN_LIMIT && b.alive && a.revived>=b.revived &&
-        a.hits>=b.hits && a.lost>=b.lost && a.shield_breaks>=b.shield_breaks &&
-        (!solved_unhurt(a) || solved_unhurt(b)) &&
-        (!makes_progress(a) || a.first_progress>hi(1,o.hybrid.remaining))) return false;
+    int due=progress_window(o.hybrid);
+    if (defers_progress(a,b,due)) return false;
     if (!b.alive) return true;
     if (a.revived!=b.revived) return a.revived<b.revived;
     if (solved_unhurt(b) && !solved_unhurt(a)) return false;
@@ -6735,6 +6997,10 @@ __device__ bool supplemental_better(const Plan& a,const Plan& b,const Output& o)
     if (compare_chance(a,b)<0 || compare_replies(a,b)<0) return false;
     if (a.hits<b.hits || a.lost<b.lost || a.shield_breaks<b.shield_breaks) return true;
     if (solved_unhurt(a)!=solved_unhurt(b)) return solved_unhurt(a);
+    if (due && !b.complete && !b.boundary && !b.clear && a.uses<=b.uses &&
+        progress_turn(b)>due && progress_turn(a)<progress_turn(b) &&
+        a.first_hits<=b.first_hits && a.first_lost<=b.first_lost &&
+        a.first_shield_breaks<=b.first_shield_breaks && a.first_revived<=b.first_revived) return true;
     if (a.complete && b.complete && a.turns<b.turns) return true;
     if (a.complete && b.complete && a.turns==b.turns && command_tie(a,b)>0 &&
         compare_plan(a,b,o.repeated)>0) return true;
@@ -7071,6 +7337,9 @@ enum { M_N=49152, M_E=327680, M_A=393216, M_H=65536, M_WORK=2048,
        M_OPEN=-1, M_LOST=-2, M_BOUND=-3, M_WON=-4, M_INF=100000000,
        M_TRUNC=1, M_NOSPACE=2, M_ENOUGH=4, M_REROLL=8, M_COMBO=16,
        M_NOEDIT=32, M_UNCERTAIN=64, M_HIDDEN=128, M_EMPTY=256 };
+// This optional subproblem counts every command as one graph layer.
+// Paid turns are still tracked separately in each policy value.
+enum { M_BY_COMMAND=8 };
 struct MLevel {
     int states, expanded, moves, paid, outcomes, merged, close, injury, limits, opaque,
         boundaries, wins, shields, deaths, lost, revives, openMoves, chance, unweighted;
@@ -7126,6 +7395,7 @@ __device__ unsigned m_bucket(const Board& b,int depth) {
         h=16777619u*(h^(unsigned)(u.shield+2*u.curse+4*u.poison+64*u.ice+512*u.action));
         for (int j=0;j<u.count;++j) h=16777619u*(h^(unsigned)u.queue[j].id);
     }
+    for (int k=1;k<=DICE;++k) h=16777619u*(h^(unsigned)b.stock[k]);
     for(int j=0;j<b.queued;++j) h=16777619u*(h^(unsigned)(b.queue[j]+1));
     for(int j=0;j<b.tiles_count;++j)
         h=(h^(unsigned)(b.tiles[j].charge+37*b.tiles[j].shot.value))*16777619u;
@@ -7179,8 +7449,9 @@ __device__ void m_legal(const Input& p,MGraph& g,int id,int start,int& count) {
     legal(b,v,true,true,true);
     if ((g.r.capabilities&1) && !b.units[0].stun && !b.units[0].ice)
         for(int j=0;j<b.queued;++j) v({M_REMOVE,b.queue[j],-1,-1});
-    for (int k=1;k<=DICE;++k) if (b.stock[k]>0 && (b.potions&(1<<k)))
-        v({M_DRINK,k,-1,-1});
+    if (!(g.r.capabilities&M_BY_COMMAND))
+        for (int k=1;k<=DICE;++k) if (b.stock[k]>0 && (b.potions&(1<<k)))
+            v({M_DRINK,k,-1,-1});
     count=v.n;
 }
 
@@ -7249,6 +7520,9 @@ __device__ int m_aux(const Input& p,const Board& b,MoveCode m,AoOutcome& o,int c
     else m_drop(p,o.board,m.a);
     return (o.board.invalid || o.board.uncertain_loot || o.board.unknown)?AO_UNKNOWN:0;
 }
+__device__ int m_distance(const MGraph& g,const MEdge& e) {
+    return (g.r.capabilities&M_BY_COMMAND) ? 1 : e.paid;
+}
 extern "C" __global__ void mirror_probe(const Request* q,MGraph* g,int start,int length) {
     int t=blockDim.x*blockIdx.x+threadIdx.x;
     if (t>=length) return;
@@ -7258,7 +7532,7 @@ extern "C" __global__ void mirror_probe(const Request* q,MGraph* g,int start,int
     MTask& j=g->job[t];
     j.slot=t; j.count=j.flags=j.need=0;
     e.paid=m_paid(p,b,e.move);
-    if (n.depth>=g->r.limit && e.paid) { j.flags=AO_LIMIT; return; }
+    if (n.depth>=g->r.limit && m_distance(*g,e)) { j.flags=AO_LIMIT; return; }
     if (e.move.kind==M_REMOVE) {
         j.flags=m_aux(p,b,e.move,g->out[t],g->r.capabilities);
         j.count=!j.flags;
@@ -7270,9 +7544,48 @@ extern "C" __global__ void mirror_probe(const Request* q,MGraph* g,int start,int
     if (x.flags==AO_LIMIT && x.needed<=AO_MAX)
         j.need=(e.move.kind!=M_DRINK && (p.chilling_combo || p.curse_combo)) ? AO_MAX : x.needed;
 }
-// Reserve contiguous storage after counting outcomes. Retry if support grows.
+// Rank local runs in generator order. All threads first count independent
+// disjoint ranges, then assign the same IDs as a serial exclusive scan.
+#if defined(__CUDA_ARCH__)
+enum { M_SCAN=128 };
+__device__ void m_offsets(int* ranks,int count,int base) {
+    int t=threadIdx.x;
+    ranks[t]=count;
+    __syncthreads();
+    if (!t) {
+        for (int i=0;i<M_SCAN;++i) {
+            int n=ranks[i]; ranks[i]=base; base+=n;
+        }
+        ranks[M_SCAN]=base;
+    }
+    __syncthreads();
+}
+#endif
 extern "C" __global__ void mirror_offsets(MGraph* g,int start,int length) {
     MStats& r=g->r;
+#if defined(__CUDA_ARCH__)
+    if (blockDim.x==M_SCAN) {
+        __shared__ int ranks[M_SCAN+1];
+        int t=threadIdx.x, begin=t*length/M_SCAN, end=(t+1)*length/M_SCAN;
+        int count=0;
+        for (int i=begin;i<end;++i) if (g->job[i].need>1) count+=g->job[i].need;
+        m_offsets(ranks,count,length);
+        int total=ranks[M_SCAN];
+        if (!t) {
+            r.offset=start;
+            r.size=total>M_TMP ? -1 : total;
+            r.extra=total>M_TMP ? -1 : total-length;
+        }
+        if (total>M_TMP) return;
+        int used=ranks[t];
+        for (int i=begin;i<end;++i) {
+            MTask& j=g->job[i];
+            if (j.need>1) { j.slot=used; used+=j.need; }
+        }
+        return;
+    }
+#endif
+    if (threadIdx.x) return;
     int used=length;
     for(int t=0;t<length;++t) {
         MTask& j=g->job[t];
@@ -7305,6 +7618,11 @@ extern "C" __global__ void mirror_link(MGraph* g,int start,int length) {
     for(int k=0;k<j.count;++k) {
         AoOutcome& o=g->out[j.slot+k];
         if ((r.capabilities&4) && (o.events.streak>=2 || (!e.paid && o.events.streak))) flags|=AO_UNKNOWN;
+        // A single expensive outcome excludes the entire action from this
+        // zero-cost pass. Keep it open for the ordinary policy search.
+        if ((r.capabilities&M_BY_COMMAND) && (o.events.shield_breaks || o.events.revived ||
+            (o.flags&(AO_BOUNDARY|AO_HIT|AO_DEAD)) || (paid+1>=r.limit && !o.board.won)))
+            flags|=AO_UNKNOWN;
     }
     if(!j.count || (flags&~AO_UNWEIGHTED)) {
         e.flags=flags;
@@ -7347,7 +7665,7 @@ extern "C" __global__ void mirror_link(MGraph* g,int start,int length) {
         } else {
             MSlot& s=g->slot[ix]; s.edge=start+t; s.index=first+k; s.id=-1;
             m_clean(o.board);
-            s.bucket=m_bucket(o.board,paid+e.paid);
+            s.bucket=m_bucket(o.board,paid+m_distance(*g,e));
             s.next=atomicExch(&g->linked[s.bucket],ix+1);
         }
     }
@@ -7359,7 +7677,7 @@ __device__ int m_lost(const MGraph& g,const MSlot& s) {
     return g.node[g.edge[s.edge].parent].lost+g.arc[s.index].lost;
 }
 __device__ int m_depth(const MGraph& g,const MSlot& s) {
-    const MEdge& e=g.edge[s.edge];return g.node[e.parent].depth+e.paid;
+    const MEdge& e=g.edge[s.edge];return g.node[e.parent].depth+m_distance(g,e);
 }
 extern "C" __global__ void mirror_match(MGraph* g,int length) {
     int t=blockDim.x*blockIdx.x+threadIdx.x;
@@ -7387,6 +7705,39 @@ extern "C" __global__ void mirror_match(MGraph* g,int length) {
 // Assign stable IDs before parallel copies to avoid locks within a warp.
 extern "C" __global__ void mirror_number(MGraph* g,int length) {
     MStats& r=g->r;
+#if defined(__CUDA_ARCH__)
+    if (blockDim.x==M_SCAN) {
+        __shared__ int ranks[M_SCAN+1];
+        int t=threadIdx.x, begin=t*length/M_SCAN, end=(t+1)*length/M_SCAN;
+        int count=0;
+        for (int i=begin;i<end;++i) {
+            const MTask& job=g->job[i]; const MEdge& edge=g->edge[r.offset+i];
+            for (int k=0;k<edge.count;++k) {
+                if (g->arc[edge.first+k].dst!=M_OPEN) continue;
+                int ix=job.slot+k;
+                const MSlot& slot=g->slot[ix];
+                count+=slot.leader==ix && slot.id<0;
+            }
+        }
+        m_offsets(ranks,count,r.nodes);
+        if (!t) {
+            if (ranks[M_SCAN]>r.maxNodes) r.flags|=M_TRUNC;
+            r.nodes=lo(r.maxNodes,ranks[M_SCAN]);
+        }
+        int id=ranks[t];
+        for (int i=begin;i<end && id<r.maxNodes;++i) {
+            const MTask& job=g->job[i]; const MEdge& edge=g->edge[r.offset+i];
+            for (int k=0;k<edge.count && id<r.maxNodes;++k) {
+                if (g->arc[edge.first+k].dst!=M_OPEN) continue;
+                int ix=job.slot+k;
+                MSlot& slot=g->slot[ix];
+                if (slot.leader==ix && slot.id<0) { slot.id=id++; slot.leader=-1; }
+            }
+        }
+        return;
+    }
+#endif
+    if (threadIdx.x) return;
     for(int t=0;t<length;++t) {
         const MTask& j=g->job[t];const MEdge& e=g->edge[r.offset+t];
         for(int k=0;k<e.count;++k) {
@@ -7411,11 +7762,11 @@ extern "C" __global__ void mirror_store(MGraph* g,int length) {
         atomicExch(&g->linked[s.bucket],0);
         if(s.leader<0) {
             MNode& n=g->node[s.id];
-            m_init_node(n,d+e.paid);
+            m_init_node(n,d+m_distance(*g,e));
             n.hits=m_hits(*g,s); n.lost=m_lost(*g,s);
             m_board(*g,s.id)=g->out[ix].board;
             n.next=atomicExch(&g->hash[s.bucket],s.id+1);
-            atomicAdd(&g->r.layer[d+e.paid].states,1);
+            atomicAdd(&g->r.layer[d+m_distance(*g,e)].states,1);
             a.dst=s.id;
         } else {
             a.dst=g->slot[s.leader].id;
@@ -7433,8 +7784,13 @@ __device__ bool m_prefer(const MValue& a,const MValue& b) {
     if(a.type<=0 && a.safe!=b.safe) return a.safe>b.safe;
     if(a.hits!=b.hits) return a.hits<b.hits;
     if(a.lost!=b.lost) return a.lost<b.lost;
-    // Compare actual item uses first for clean finishes.
-    if(a.type==3 && !a.hits && !a.lost && a.uses!=b.uses) return a.uses<b.uses;
+    // Use the full policy bounds. Each drink is already one graph edge.
+    if(a.type==3 && !a.hits && !a.lost) {
+        if(a.uses!=b.uses) return a.uses<b.uses;
+        if(a.shields!=b.shields) return a.shields<b.shields;
+        if(a.length!=b.length) return a.length<b.length;
+        if(a.equips!=b.equips) return a.equips<b.equips;
+    }
     if(a.shields!=b.shields) return a.shields<b.shields;
     if(a.turns!=b.turns) return a.turns<b.turns;
     if(a.firstHarm!=b.firstHarm) return a.firstHarm>b.firstHarm;
@@ -7689,10 +8045,10 @@ __device__ __noinline__ bool m_witness(const Input& p,MGraph& g,Plan& z) {
 __device__ int m_cost_reason(const Plan& a,const Plan& b) {
     if(compare_cost(a,b)<=0) return 0;
     if(a.uses!=b.uses) return 4;
-    if(a.shield_breaks!=b.shield_breaks) return 3;
-    if(a.turns!=b.turns) return 5;
+    if(protected_shields(a)!=protected_shields(b)) return 3;
     if(command_count(a)!=command_count(b)) return 7;
-    return 15;
+    if(equip_count(a)!=equip_count(b)) return 15;
+    return 5;
 }
 __device__ int m_promote(const Output& o,const MValue& v,const Plan& a) {
     const Plan& b=o.best;
@@ -7706,7 +8062,7 @@ __device__ int m_promote(const Output& o,const MValue& v,const Plan& a) {
         if(v.lost!=b.lost) return v.lost<b.lost ? 10:0;
         if(v.shields!=b.shield_breaks) return v.shields<b.shield_breaks ? 11:0;
         if(b.complete && v.type!=3) return 0;
-        if(o.hybrid.idle>=DEPTH-1 && makes_progress(b) && b.first_progress<v.first) return 0;
+        if(defers_progress(a,b,progress_window(o.hybrid),v.first)) return 0;
         if(v.type==3 && !b.complete) return 12;
         if(b.first_hits>0 && v.firstHarm>1 && v.turns<=b.turns) return 13;
         return v.turns<b.turns && (b.complete || b.boundary)?14:0;
@@ -7714,8 +8070,7 @@ __device__ int m_promote(const Output& o,const MValue& v,const Plan& a) {
     if(v.type!=2) return 0;
     if(v.type==2 && solved_unhurt(b)) return 0;
     if(!b.alive || b.lost || b.revived || b.hits>0) return 2;
-    if (o.hybrid.idle>=DEPTH-1 && v.first>hi(1,o.hybrid.remaining) &&
-        v.shields>=b.shield_breaks && makes_progress(b) && b.first_progress<v.first) return 0;
+    if(defers_progress(a,b,progress_window(o.hybrid),v.first)) return 0;
     if(v.type==2 && !b.boundary && !b.urgent && !b.reply_partial && !b.model_unknown) return 0;
     if(b.shield_breaks!=v.shields) return b.shield_breaks>v.shields?3:0;
     if(b.uses!=v.uses && b.turns==v.turns) return b.uses>v.uses?4:0;
@@ -7738,9 +8093,143 @@ extern "C" __global__ void mirror_publish(const Request* q,MGraph* g,Output* o,J
     guard_win(*o);
     if (q->seq>=0) {
         h->n_alternatives=0;h->previous.length=0;
-        bool old_format=!z.split;
+        bool old_format=z.split!=1;
         for(int j=0;j<z.length;++j) if(z.actions[j].kind==M_REMOVE) old_format=false;
         if(old_format && makes_progress(z)) h->previous=z;
         h->potion_count=z.potion && z.potion<DICE?(q->held_count>>((z.potion-1)*4))&15:0;
+    }
+}
+
+// A matching journal is only permission to compare fresh, legal plans.
+// Never carry its old score, its hidden draw, or an earlier item count.
+__device__ bool follows_next(const Plan& v,const Plan& prior) {
+    if (!prior.length || !v.length || prior.potion!=v.potion) return false;
+    if (v.potion) return v.potion!=DICE;
+    return v.before[0]==prior.before[0] && same_move(v.actions[0],prior.actions[0]);
+}
+__device__ bool retain_route(const Plan& a,const Plan& b,const Plan& prior,int due) {
+    if (!follows_next(a,prior) || !unhurt(a) || a.reply_partial) return false;
+    int n=lo(a.split ? a.split : a.length,prior.length);
+    if (n<1 || !same_prefix(a,prior,n)) return false;
+    if (clean_win(a)) return !clean_win(b) || compare_cost(a,b)>=0;
+    // No promise on a sampled continuation can displace a verified policy.
+    if (b.complete || b.policy_commands || !unhurt(b) || b.potion==DICE ||
+        a.potion || a.before[0] || a.complete || a.boundary!=b.boundary ||
+        a.clear!=b.clear || a.horizon<b.horizon || a.turns<b.turns) return false;
+    if (a.uses>b.uses || a.shield_breaks>b.shield_breaks ||
+        a.first_shield_breaks>b.first_shield_breaks || protected_cost(a)>protected_cost(b) ||
+        compare_replies(a,b)<0 || compare_chance(a,b)<0 ||
+        (a.model_unknown&~(b.model_unknown|64)) || a.sampled_events>b.sampled_events ||
+        a.urgent>b.urgent || a.statue_fell>b.statue_fell || a.statue_value<b.statue_value ||
+        (a.split && (!a.span || a.samples<a.span))) return false;
+    if (!makes_progress(a) || progress_turn(a)>progress_turn(b) ||
+        defers_progress(a,b,due) || (due && progress_turn(a)>due)) return false;
+    if (a.uses==b.uses && a.shield_breaks==b.shield_breaks && command_tie(a,b)<0) return false;
+    return a.progress>=b.progress;
+}
+// All current-snapshot plans have already completed their outcome groups.
+// A stable reduction picks a continuation without touching any random stream.
+__device__ bool prior_ahead(const Output& o,int i,int j) {
+    if (i<0) return false;
+    if (j<0) return true;
+    int order=compare_plan(o.plans[i],o.plans[j],o.repeated);
+    return order>0 || (!order && i<j);
+}
+extern "C" __global__ void keep_route(const Request* q,const Work* w,Output* o,Journal* h) {
+    if (q->seq<0 || q->hint.length || !w->matched || !w->prior.length || !o->best.length) return;
+    int t=threadIdx.x;
+    if (follows_next(o->best,w->prior)) {
+        if (!t) o->best.continued=1;
+        return;
+    }
+    int choice=-1;
+    __shared__ int ids[128];
+    int due=progress_window(o->hybrid);
+    for (int i=t;i<o->count;i+=blockDim.x) {
+        const Plan& v=o->plans[i];
+        if (!clean_win(v) && (o->extra.improved || o->extra.bonus_adopted ||
+            (o->extra.flags&(X_REPLY|X_LIGHT)))) continue;
+        if (retain_route(v,o->best,w->prior,due) && prior_ahead(*o,i,choice)) choice=i;
+    }
+    ids[t]=choice;
+    __syncthreads();
+    if (t) return;
+    for (int i=1;i<(int)blockDim.x;++i)
+        if (prior_ahead(*o,ids[i],choice)) choice=ids[i];
+    if (choice<0) { o->best.continued=0; return; }
+    o->runner=o->best; o->best=o->plans[choice]; o->best.continued=1;
+    guard_win(*o);
+    const Plan& selected=o->best;
+    if (selected.length && selected.alive && makes_progress(selected)) h->previous=selected;
+    else h->previous.length=0;
+    h->potion_count=selected.potion && selected.potion<DICE ?
+        (q->held_count>>((selected.potion-1)*4))&15 : 0;
+    remember_siblings(*o,*h);
+}
+// If two terminal policies have exactly equal worst-case costs, replay
+// the prior opening in this graph. Every outcome must still be closed.
+__device__ bool keep_verified_opening(const Input& p,MGraph& g,const Plan& prior,Plan& z) {
+    if (!prior.length || prior.potion || prior.before[0]) return false;
+    if (follows_next(z,prior)) return true;
+    MNode& root=g.node[0];
+    if (root.head<0) return false;
+    MValue& incumbent=root.value[g.r.pc];
+    for (int i=root.head;i<root.head+root.count;++i) {
+        const MEdge& edge=g.edge[i];
+        if (!same_move(edge.move,prior.actions[0])) continue;
+        const MValue v=m_and(g,i,g.r.pc);
+        if (v.type!=3 || v.pn || v.hits || v.lost || v.uses!=incumbent.uses ||
+            v.shields!=incumbent.shields || v.length!=incumbent.length ||
+            v.equips!=incumbent.equips || v.turns!=incumbent.turns) return false;
+        MValue old=incumbent;
+        incumbent=v;
+        Plan alt={};
+        if (m_witness(p,g,alt) && clean_win(alt) && !compare_cost(alt,z) && follows_next(alt,prior)) {
+            z=alt;
+            g.r.first=v.first;
+            return true;
+        }
+        incumbent=old;
+        return false;
+    }
+    return false;
+}
+
+// No journal writes until a closed policy has been replayed on this request.
+// A missed or truncated proof leaves the ordinary pipeline untouched.
+extern "C" __global__ void short_finish(const Request* q,MGraph* g,Output* o,Journal* h,Work* w) {
+    MStats& r=g->r;
+    if (!(r.capabilities&M_BY_COMMAND) || !r.proofTurn || r.result!=3 || r.pn ||
+        r.flags || r.cost || r.uses || r.shields || r.skips || r.target ||
+        r.commands<1 || r.commands>r.limit) return;
+    Plan z={};
+    if (!m_witness(q->data,*g,z) || !clean_win(z) || z.uses || z.potion ||
+        protected_shields(z) || z.before[0] || command_count(z)!=r.commands) {
+        r.checked=-1;
+        return;
+    }
+    journal_begin(*q,*h,*w);
+    if (w->matched && !q->hint.length && keep_verified_opening(q->data,*g,w->prior,z))
+        z.continued=1;
+    const MValue& v=g->node[0].value[r.pc];
+    r.checked=1; r.selected=v.action; r.split=z.split; r.sample=z.samples;
+    r.adopted=r.switchReason=1;
+    o->best=o->certified=o->plans[0]=z;
+    o->count=o->staged=o->attempts=o->primary=o->clear=o->safe_groups=1;
+    o->first_available=o->first_covered=o->first_candidates=r.rootMoves;
+    o->potions_covered=1;
+    o->budget=o->extra.first_budget=q->budget;
+    o->extra.first_attempts=1;
+    o->compared_depth=o->peak_depth=z.turns;
+    o->repeated=w->repeat;
+    o->hybrid.checked=w->matched;
+    o->hybrid.warm=w->matched && w->prior.length;
+    o->hybrid.idle=w->stalled;
+    o->hybrid.remaining=w->window ? w->window : hi(0,DEPTH-w->stalled);
+    if (q->seq>=0) {
+        h->n_alternatives=h->potion_count=h->previous.length=0;
+        bool reusable=z.split!=1;
+        for (int i=0;i<z.length;++i) if (z.actions[i].kind==M_REMOVE) reusable=false;
+        if (reusable && makes_progress(z)) h->previous=z;
     }
 }

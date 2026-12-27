@@ -21,11 +21,15 @@ You control every route choice, shop visit, reward and upgrade. The worker runs 
 
 ## Search and limits
 
-**v10.1.1 · Meikyō** uses one search unit in normal positions and up to three in total when the position is dangerous. Each unit scales with the GPU’s streaming multiprocessors (SMs), occupancy and available memory.
+**v10.1.1 · Meikyō** checks the board after every command. When the result matches the prediction and the remaining plan is still safe and competitive, the solver favors that plan. It tracks turns without progress to avoid repeatedly postponing an attack. Waiting for a cooldown or dodging a hit can still be the right move.
 
-The solver prioritizes survival and a damage-free win. Among verified damage-free wins it minimizes consumables used, shields broken, turns, commands and tile loads, in that order. If an item-free win is available, it will keep the item even when spending it would save a shield or finish sooner. When it cannot find a damage-free win, it prioritizes fewer hits, then less health lost.
+On the last wave, the solver first checks for a short win. It skips the main search only after verifying a finish with no hits, consumables or shield breaks across all modeled outcomes.
 
-The main search normally looks ahead 12 paid turns. In danger it can look ahead up to 24 paid turns. For example, a GPU with a baseline of 2,560 routes can try up to 7,680 routes in danger, including the initial 2,560. Press F9 to cancel at any time.
+The solver prioritizes survival and a damage-free win. Among verified damage-free wins it minimizes consumables used, shields broken, commands, tile loads and turns, in that order. If an item-free win is available, it will keep the item even when spending it would save a shield or finish sooner. When it cannot find a damage-free win, it prioritizes fewer hits, then less health lost.
+
+The main search normally looks ahead 12 paid turns and can extend to 24 in danger. The route limit scales with the GPU’s streaming multiprocessors, occupancy and free VRAM. On the **NVIDIA GeForce GTX 1060 Mobile** with 3 GB of VRAM, the solver can try up to 2,560 routes in a routine position and up to 5,120 more in danger, for a total of 7,680. Press F9 to cancel at any time.
+
+Updates and gameplay have been confirmed on the **NVIDIA GeForce GTX 1060 Mobile** and **NVIDIA GeForce RTX 4060 Laptop GPU**.
 
 The solver plans for different enemy actions, reinforcements and drops using information available during combat. It submits one command and reads the board again. A limited search can miss a safe route. Unseen outcomes and unsupported rules can still lead to damage or defeat.
 

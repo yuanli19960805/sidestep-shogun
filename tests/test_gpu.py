@@ -112,9 +112,20 @@ def auto(row):
             device.sm_count, blocks, solver.BLOCK_THREADS, device.slots, unit):
         raise AssertionError(hw)
     limit, attempts = stats["targetTotal"], stats["routeAttempts"]
+    short = hw["mode"] == "shortFinish"
+    if short:
+        proof = stats["mirror"]
+        if not (proof["mode"] == "shortFinish" and proof["status"] == "proven"
+                and proof["verifiedExemplar"] and proof["policyFirstApplied"]
+                and zero and best["hits"] == best["shieldBreaks"] == 0
+                and hw["maxUnits"] == 1 and attempts == 1
+                and extra["stopReason"] == "shortFinish" and not extra["passes"]
+                and (proof["worstCommands"], proof["worstEquips"], proof["worstPaid"])
+                == (best["commands"], best["loads"], best["turns"])):
+            raise AssertionError((proof, best, extra))
     if not (unit == solver.hardware_unit(device.sm_count, tuple(device.active_blocks.values()), device.slots)
             and hw["maxUnits"] in (1, 3) and limit == h["routeLimit"] == unit * hw["maxUnits"]
-            and hw["mode"] == ("danger" if hw["maxUnits"] == 3 else "normal")
+            and (short or hw["mode"] == ("danger" if hw["maxUnits"] == 3 else "normal"))
             and extra["baselineBudget"] == unit
             and 0 < extra["baselineAttempts"] <= extra["baselineBudget"]
             and extra["baselineAttempts"] <= attempts <= limit
@@ -189,6 +200,18 @@ class Host(unittest.TestCase):
                 self.assertEqual((winner.turns, winner.shield_breaks, winner.uses), (4, 1, 0))
                 self.assertEqual(winner.consumables(), [])
                 self.assertEqual(report.runner.potion, code)
+
+    def test_commands_then_loads_then_turns(self):
+        # A free action still counts as a command. Compare the worst policy costs.
+        for costs, other in (((2, 1, 2), (3, 0, 1)),
+                             ((3, 0, 3), (3, 1, 1)),
+                             ((3, 1, 1), (3, 1, 2))):
+            with self.subTest(saved=costs, candidate=other):
+                report = solver.SearchReport()
+                for plan, values in ((report.certified, costs), (report.best, other)):
+                    plan.complete = plan.alive = plan.length = 1
+                    plan.policy_commands, plan.policy_equips, plan.turns = values
+                self.assertEqual(solver.finish_cost(solver.guard_decision(report)), (0, 0) + costs)
 
     def test_unconfirmed_and_inconsistent_finishes(self):
         report = solver.SearchReport()
@@ -276,6 +299,16 @@ class Device(unittest.TestCase):
                 self.assertTrue(best["modeledUnhurtWin"], best)
                 self.assertEqual((best["turns"], best["hits"], best["hpLost"]), (0, 0, 0))
                 self.assertEqual(stats["hybrid"]["unthinnedPaidTurns"], 0)
+
+    def test_short_finish_and_normal_fallback(self):
+        row = basic()
+        best, stats = auto(row)
+        self.assertEqual(stats["hybrid"]["hardware"]["mode"], "shortFinish")
+        self.assertEqual((best["commands"], best["loads"], best["turns"]), (1, 0, 1))
+        self.assertIn("untilCommands", stats["mirror"])
+        self.assertNotIn("untilPaid", stats["mirror"])
+        _, fallback = auto(exposed(True))
+        self.assertEqual(fallback["hybrid"]["hardware"]["mode"], "normal")
 
     def test_adaptive_budget(self):
         for units, shield, row in ((1, 0, basic()), (1, 1, exposed(True)), (3, 0, exposed(False))):

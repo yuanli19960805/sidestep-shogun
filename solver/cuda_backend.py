@@ -48,7 +48,7 @@ def integers(names):
 
 
 class AttackDef(C.Structure):
-    _fields_ = integers("kind value first direction effect target count") + [("offsets", I * RANGE)]
+    _fields_ = integers("kind value first direction effect target count") + [("offsets", I * RANGE), ("reach", C.c_uint)]
 
 
 class Shot(C.Structure):
@@ -368,6 +368,13 @@ def encode(state, *, skills=None, coins=0, free_flip_used=None, retaliation=None
         d.kind, d.value, d.first, d.direction = ATTACK_KIND[a.name], a.value, a.first_target, a.directional
         d.effect, d.target, d.count = index_of(EFFECT, a.effect or "None", "tile effect"), target, len(a.range)
         d.offsets[:len(a.range)] = a.range
+        # Relative cells fit in 23 bits. Preserve offset order for blockers,
+        # pierce, non-contiguous reach, negative offsets and repeated hits.
+        if all(-CELLS < offset < CELLS for offset in a.range):
+            for offset in a.range:
+                d.reach |= 1 << (CELLS - 1 + offset)
+            if d.first and d.count and all(x == j + 1 for j, x in enumerate(a.range)):
+                d.reach |= 1 << (2 * CELLS)
         return i
 
     def base_attack(name):
@@ -846,6 +853,10 @@ class CudaSearch:
         return pointer
 
     def call(self, name, count, threads, *args):
+        # Extra blocks only share the work inside a route. Each kernel
+        # keeps the same logical route count and seeds, including tail batches.
+        if name in ("v8_layer", "v8_focus", "v8_outcomes", "v8_seed"):
+            count *= 4
         pointers = (P * len(args))(*(C.addressof(arg) for arg in args))
         check(self.launch(self.functions[name], (count + threads - 1) // threads, 1, 1,
                           threads, 1, 1, 0, getattr(self, "stream", None), pointers, None), name)
@@ -1086,21 +1097,52 @@ class CudaSearch:
                 req.held_count |= min(15, held.count(name)) << (i * 4)
         q, _, _, result, _ = self._auto
         submitted = time.perf_counter()
-        if self.graph_exec:
+        proof = None
+        b = inp.board
+        if (snapshot is not None and (b.last or b.wave == 999) and not keep_plans
+                and not getattr(self, "_mirror_test", None) and not b.won):
+            # Only a replayed, item-free and shield-free win can bypass
+            # rollouts. A failed certificate never changes journal state.
+            check(self.upload(q, C.byref(req), C.sizeof(req)), "upload endgame")
+            check(self.clear(result, 0, C.sizeof(SearchReport)), "reset endgame")
+            report = SearchReport()
+            probe = mirror_check(self, report, snapshot, command_limit=4 if b.count <= 3 else 3)
+            if probe and probe.get("policyFirstApplied"):
+                if (not confirmed_unhurt(report.best) or report.best.uses or
+                        finish_cost(report.best)[1] or probe.get("status") != "proven"):
+                    raise CudaUnavailable("invalid short finish")
+                proof = probe
+        if not proof and self.graph_exec:
             C.memmove(self.inbox, C.byref(req), C.sizeof(req))
             check(self.launch_graph(self.graph_exec, self.graph_stream), "submit CUDA graph")
             check(self.stream_wait(self.graph_stream), "complete CUDA graph")
             report = SearchReport.from_buffer_copy(C.string_at(self.outbox, C.sizeof(SearchReport)))
-        else:
+        elif not proof:
             check(self.upload(q, C.byref(req), C.sizeof(req)), "upload request")
             self._enqueue(capture=False)
             report = SearchReport()
             check(self.download(C.byref(report), result, C.sizeof(report)), "read decision")
         main_ms = (time.perf_counter() - submitted) * 1000
         report_progress()
-        extra_elapsed = self._supplement(report)
-        timing = getattr(report, "extra_timing", {})
-        mirror = mirror_check(self, report, snapshot)
+        if proof:
+            mirror = proof
+            main_ms = max(0.0, main_ms - proof["seconds"] * 1000)
+            extra_elapsed = 0.0
+            timing = dict(scoutSeconds=0.0, breadthSeconds=0.0, baselineComplete=False,
+                          stopReason="shortFinish")
+        else:
+            extra_elapsed = self._supplement(report)
+            timing = getattr(report, "extra_timing", {})
+            mirror = mirror_check(self, report, snapshot)
+        if (not proof and report.hybrid.checked and report.hybrid.warm and not prior
+                and not mirror.get("policyFirstApplied")
+                and not any(m.get("policyFirstApplied") for m in mirror.get("boundedLoss", ()))):
+            # Compare only plans evaluated on this snapshot. A newly adopted
+            # AND-OR policy already has its own replay and publication guard.
+            start = time.perf_counter()
+            self.call("keep_route",128,128,q,self._auto[2],result,self._auto[4])
+            check(self.download(C.byref(report),result,C.sizeof(report)), "read continuation")
+            main_ms += (time.perf_counter() - start) * 1000
         if not report.count or not report.staged or not (report.best.length or report.best.potion):
             raise CudaUnavailable("GPU found no complete playable candidate on this board")
         if (not 0 < report.attempts <= report.budget <= req.budget * (DANGER_UNITS if snapshot is not None else 1) or report.count > report.attempts or
@@ -1128,7 +1170,10 @@ class CudaSearch:
         spent = [report.primary, report.siblings + report.dice_trials, report.review, report.extension]
         report.stages = [{"name": name, "target": target, "evaluated": used, "allowPotions": True}
                          for name, target, used in zip(("breadth", "chance", "review", "extension"), budgets, spent)]
-        report.review_potions = bool(inp.board.potions)
+        if proof:
+            report.stages = [dict(name="shortFinish", target=report.budget, evaluated=1, allowPotions=False)]
+            report.hardware["mode"] = "shortFinish"
+        report.review_potions = bool(inp.board.potions) and not proof
         return report
 
     def inspect(self, state, move, *, potion=0, scenario=0, simulation_seed=0, **skills):
@@ -1176,7 +1221,7 @@ def decision_reason(a,b,repeating,dice_outcomes=0):
     if b.length and confirmed_unhurt(a):
         if not confirmed_unhurt(b):
             return "unhurtFinish"
-        for reason, left, right in zip(("uses", "shield_breaks", "turns", "commands", "equips"),
+        for reason, left, right in zip(("uses", "shield_breaks", "commands", "equips", "turns"),
                                         finish_cost(a), finish_cost(b)):
             if left != right:
                 return reason
@@ -1281,10 +1326,10 @@ def finish_cost(p):
     shields = min(255, max(p.shield_breaks + p.light_cost,
                           p.first_shield_breaks + p.response if p.response else 0))
     if p.policy_commands:
-        return p.uses, shields, p.turns, p.policy_commands, p.policy_equips
+        return p.uses, shields, p.policy_commands, p.policy_equips, p.turns
     # Include implicit tile loads when available.
     equips = p.policy_equips or sum(code.kind == 4 for code in p.actions[:p.length])
-    return p.uses, shields, p.turns, p.length + p.uses, equips
+    return p.uses, shields, p.length + p.uses, equips, p.turns
 
 
 def guard_decision(report):
@@ -1439,7 +1484,7 @@ def answer(row):
                             "resolvedFight": bool(best.complete), "waveBoundary": bool(best.boundary and not best.model_unknown & 512),
                             "modeledUnhurtWin": confirmed_unhurt(best),
                             "zeroUseUnhurtWin": "found" if confirmed_unhurt(best) and not best.uses else "notFound",
-                            "commands": finish_cost(best)[3], "loads": finish_cost(best)[4],
+                            "commands": finish_cost(best)[2], "loads": finish_cost(best)[3],
                             "outcomeScope": "resolved" if best.complete else
                                             "observationBoundary" if best.boundary else
                                             "unresolved" if best.model_unknown or best.reply_partial else "horizon",
@@ -1481,6 +1526,9 @@ def answer(row):
         counts.update(auto_metrics(result))
         if getattr(result, "mirror", None):
             counts["mirror"] = result.mirror
+            if result.mirror.get("mode") == "shortFinish":
+                counts["model"] = "command-depth AND-OR with verified terminal policy"
+                counts["budgetUnit"] = "one verified policy, branch counts in mirror"
             selected = next((p for p in reversed(result.mirror.get("boundedLoss", ()))
                              if p.get("policyFirstApplied")), result.mirror)
             if selected.get("policyFirstApplied") and best.policy_commands:
@@ -1506,7 +1554,8 @@ def answer(row):
                              "visibleDrops":data.board.drop_count,
                              "observed":"groundItems" in row}
     analysis["kernel"] = cuda.kernel_id
-    analysis["submission"] = "CUDA Graph" if cuda.graph_exec and result.staged else "CUDA kernels"
+    analysis["submission"] = ("CUDA Graph" if cuda.graph_exec and result.staged
+                              and result.hardware["mode"] != "shortFinish" else "CUDA kernels")
     if result.review_potions and result.stages[-1]["allowPotions"]:
         analysis["consumablesReviewedForProgress"] = True
     if best.potion == DICE and best.length and result.dice_outcomes:
@@ -1553,8 +1602,7 @@ def write_plan(lines, depth, state, best):
         lines.append(f"POTION {POTION[best.potion]} {reason}")
     return labels
 
-# The host schedules AND/OR search and reads back the result.
-MIRROR_FUNCTIONS = tuple("mirror_layout mirror_init mirror_select mirror_reserve mirror_emit mirror_probe mirror_offsets mirror_expand mirror_link mirror_match mirror_number mirror_store mirror_reset mirror_backup mirror_escape mirror_read mirror_zero mirror_focus mirror_publish".split())
+MIRROR_FUNCTIONS = tuple("mirror_layout mirror_init mirror_select mirror_reserve mirror_emit mirror_probe mirror_offsets mirror_expand mirror_link mirror_match mirror_number mirror_store mirror_reset mirror_backup mirror_escape mirror_read mirror_zero mirror_focus mirror_publish short_finish keep_route".split())
 
 class MirrorLevel(C.Structure):
     _fields_ = integers("states expanded moves paid outcomes merged close injury limits opaque boundaries wins shields deaths lost revives openMoves chance unweighted")
@@ -1631,7 +1679,7 @@ def mirror_report(r, reason, elapsed, steps, guide, mode):
                 backupSweeps=r.proofRounds,mode=mode,stop=reason,
                 seconds=round(elapsed,5),layers=levels)
 
-def mirror_check(device, report, snapshot, hit_limit=0):
+def mirror_check(device, report, snapshot, hit_limit=0, *, command_limit=0):
     start=time.perf_counter()
     runtime=(snapshot or {}).get("runtime") or {}
     if runtime.get("incomplete") or runtime.get("other"):
@@ -1660,6 +1708,10 @@ def mirror_check(device, report, snapshot, hit_limit=0):
     cap=max(1,min(maximum,opts.get("nodes",cap)))
     edges=max(1,min(maxedges,opts.get("edges",edges)))
     full=min(depth+1,opts.get("breadth",full))
+    if command_limit:
+        caps |= 8
+        depth = command_limit
+        cap, edges = min(maximum, 4096), min(maxedges, 49152 if command_limit == 4 else 12288)
     call("mirror_init",65536,128,q,graph,I(cap),I(edges),I(depth),I(caps | (hit_limit<<8)))
     sync()
     steps=guide=0
@@ -1679,7 +1731,7 @@ def mirror_check(device, report, snapshot, hit_limit=0):
             n=min(chunk,end-k)
             args=I(k),I(n)
             call("mirror_probe",n,64,q,graph,*args)
-            call("mirror_offsets",1,1,graph,*args)
+            call("mirror_offsets",128,128,graph,*args)
             sync()
             if r.extra < 0:
                 if n==1:
@@ -1689,7 +1741,7 @@ def mirror_check(device, report, snapshot, hit_limit=0):
             call("mirror_expand",n,64,q,graph,*args)
             call("mirror_link",n,64,graph,*args)
             call("mirror_match",n,64,graph,I(n))
-            call("mirror_number",1,1,graph,I(n))
+            call("mirror_number",128,128,graph,I(n))
             call("mirror_store",n,64,graph,I(n))
             k+=n
         sync()
@@ -1725,6 +1777,34 @@ def mirror_check(device, report, snapshot, hit_limit=0):
             return "observationReached"
         if resource_stop():
             return "resourceBudget"
+        return None
+
+    if command_limit:
+        # Breadth by individual actions, not paid turns. Every legal
+        # zero-item action in this layer is evaluated before selection.
+        for d in range(depth):
+            while r.layer[d].expanded < r.layer[d].states:
+                if resource_stop() or not wave(d):
+                    return None
+            if r.flags or r.layer[d].limits or r.arcs >= 393216:
+                return None
+            if r.layer[d].wins:
+                solve()
+                if r.result == 3 and r.proofTurn and not (r.uses or r.shields or r.target or r.skips):
+                    call("short_finish",1,1,q,graph,output,history,device._auto[2])
+                    sync()
+                    if not r.adopted:
+                        return None
+                    check(device.download(C.byref(report),output,C.sizeof(report)),"read short finish")
+                    result = mirror_report(r,"allRevealsWon",time.perf_counter()-start,steps,0,"shortFinish")
+                    result["objective"] = "zero hits, uses and shield breaks"
+                    result["untilCommands"] = result.pop("untilPaid")
+                    result.pop("fullPaid")
+                    for layer in result["layers"]:
+                        layer["commandsBefore"] = layer.pop("paidBefore")
+                    return result
+            if not r.layer[d+1].states:
+                return None
         return None
 
     reason=None
