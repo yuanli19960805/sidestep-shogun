@@ -79,14 +79,14 @@ static Plan reduce(const Plan* rows,int count,int span,int mode) {
     // The device stores canonical rows first, then each group's siblings.
     __builtin_memset(&result,0,sizeof(result));
     work.n=count; work.extra=count*(span-1); work.combos=mode;
-    work.phase=PRIMARY; work.firsts=1; work.jobs[0]=0; work.root_winner[0]=-1;
+    work.phase=PRIMARY; work.firsts=1; work.jobs[0]=0;
     for (int i=0;i<count;++i) {
         work.base[i]=count+(span-1)*i;
         work.rows[i]=rows[i*span];
         for (int j=1;j<span;++j) work.rows[work.base[i]+j-1]=rows[i*span+j];
     }
     v8_reduce(&work,&result);
-    return work.best<0?Plan{}:result.plans[work.best];
+    return result.best;
 }
 static int progress_branches() {
     Plan rows[]={branch(0,0,LEFT),branch(1,0,RIGHT)};
@@ -97,7 +97,7 @@ static int progress_branches() {
     }
     Plan both=reduce(rows,1,2,1);
     CHECK(both.arrival==3*TURN_COST+3 && both.first_kill==both.arrival);
-    CHECK(both.covered==2 && safe_advance(both,4));
+    CHECK(both.covered==2 && both.samples==2);
     rows[1].covered=2;
     CHECK(!reduce(rows,1,2,1).arrival);
     rows[1].covered=3; rows[1].arrival=0;
@@ -142,17 +142,16 @@ static int groups() {
     sure.span=sure.split=0;
     // A better mean cannot hide a worse health outcome.
     CHECK(compare_plan(better,sure)<0);
-    CHECK(rescue_better(sure,better));
+    CHECK(compare_plan(sure,better)>0);
     rows[1].alive=rows[1].complete=rows[1].clear=0;
     Plan fatal=reduce(rows,1,2,3);
     CHECK(!fatal.alive && fatal.clean_mass==10);
     CHECK(compare_plan(fatal,sure)<0 && compare_plan(sure,fatal)>0);
-    // Equal clean fractions. Two hits for 2 HP beat one hit for 4 HP.
-    // At equal HP loss the lower hit count is decisive.
+    // Compare number of hits before HP lost, including for hidden outcomes.
     Plan a[]={branch(0,0),branch(1,4)};
     Plan b[]={branch(0,0),branch(1,2)};
     b[1].hits=2;
-    CHECK(compare_plan(reduce(a,1,2,1),reduce(b,1,2,1))<0);
+    CHECK(compare_plan(reduce(a,1,2,1),reduce(b,1,2,1))>0);
     a[1].lost=2;
     CHECK(compare_plan(reduce(a,1,2,1),reduce(b,1,2,1))>0);
     a[1].lost=4; b[1].hits=1;
@@ -165,14 +164,12 @@ static int priorities() {
     Plan once=branch(0,3),twice=branch(0,2);
     once.split=twice.split=once.span=twice.span=0;
     twice.hits=2;
-    CHECK(plan_cost(twice)<plan_cost(once));
-    CHECK(compare_plan(twice,once)>0);
-    CHECK(rescue_better(twice,once));
-    CHECK(control_better(twice,once,once.horizon));
-    CHECK(!control_better(once,twice,twice.horizon));
+    CHECK(injury_rank(plan_cost(twice))>injury_rank(plan_cost(once)));
+    CHECK(compare_plan(twice,once)<0 && compare_plan(once,twice)>0);
+    CHECK(compare_plan(once,twice,LEAF_ORDER)>0);
     Board live={};live.units[0].hp=3;
     Events one={},two={}; one.lost=3;one.hits=1;two.lost=two.hits=2;
-    CHECK(immediate_health_risk(live,two)<immediate_health_risk(live,one));
+    CHECK(immediate_health_risk(live,two)>immediate_health_risk(live,one));
     CHECK(protected_cost(twice)==harm(false,0,2,0,2));
     Plan hidden=twice; hidden.response=harm(false,0,3,0,1);
     CHECK(protected_cost(hidden)==plan_cost(once));
@@ -183,25 +180,18 @@ static int priorities() {
     return 0;
 }
 static int revealed_finishes() {
-    // Changing enumeration order cannot turn a won group into an
-    // unfinished one or erase the control for a dose after the reveal.
-    for (int mode=1;mode<=3;++mode) for (int reverse=0;reverse<2;++reverse)
-    for (int test=0;test<3;++test) {
+    // Distinct observations can select different suffixes. Hidden actions
+    // cannot spend an unapproved dose before their common prefix ends.
+    for (int mode=1;mode<=3;++mode) for(int reverse=0;reverse<2;++reverse) {
         Plan rows[]={branch(0,0,LEFT),branch(1,1,LEFT),branch(0,2,RIGHT),branch(1,0,RIGHT)};
-        if (test==1) { rows[3].uses=1; rows[3].before[2]=HEAL; }
-        else rows[3].clear=rows[3].complete=0;
-        // Neither initial policy wins. The two winning suffixes do.
-        if (test==2) rows[0].alive=rows[0].complete=rows[0].clear=0;
-        for (auto& r:rows) r.draw_mass=1;
-        if (reverse) for (int i=0;i<2;++i) {
-            Plan tmp=rows[i]; rows[i]=rows[2+i]; rows[2+i]=tmp;
+        for(auto& row:rows) row.draw_mass=1;
+        if(reverse) for(int i=0;i<2;++i) {
+            Plan swap=rows[i]; rows[i]=rows[i+2]; rows[i+2]=swap;
         }
-        reduce(rows,2,2,mode);
-        select_policy(result);
-        CHECK(secured_win(result.baseline) && !result.baseline.uses);
-        CHECK(result.baseline.lost==(test==2 ? 2:1));
-        CHECK(secured_win(result.best) && result.best.uses==(test==1));
-        CHECK(clean_win(result.best)==(test==1));
+        Plan win=reduce(rows,2,2,mode);
+        CHECK(clean_win(win) && !win.uses && !win.hits && !win.lost);
+        rows[1].before[1]=SHIELD;
+        CHECK(!reduce(rows,1,2,mode).length);
     }
     return 0;
 }
@@ -211,13 +201,13 @@ static int solved() {
     for (int mode=1;mode<=3;++mode) for (int i=0;i<2;++i) {
         Plan rows[]={branch(0,0),branch(1,0)};
         rows[0].draw_mass=10; rows[1].draw_mass=3;
-        rows[i].shield_breaks=1; rows[i].uses=1;
+        rows[i].shield_breaks=1;
         Plan win=reduce(rows,1,2,mode);
         CHECK(solved_unhurt(win));
         Plan partial=branch(0,0);
         partial.complete=partial.clear=partial.split=partial.span=0;
         CHECK(compare_plan(win,partial)>0);
-        CHECK(rescue_better(win,partial));
+        CHECK(compare_plan(partial,win)<0);
         static Output pick;
         pick.certified={};
         offer(pick,partial); offer(pick,win);
@@ -226,8 +216,8 @@ static int solved() {
         // merely because the winning policy spends a shield.
         partial.reply_partial=1;
         CHECK(compare_plan(win,partial)>0 && compare_plan(partial,win)<0);
-        CHECK(rescue_better(win,partial));
-        CHECK(!rescue_better(partial,win));
+        Plan costly=win; costly.uses=1; costly.potion=COOL;
+        CHECK(compare_plan(partial,costly)>0);
         rows[i].complete=0;
         CHECK(!solved_unhurt(reduce(rows,1,2,mode)));
         rows[i].complete=1; rows[i].model_unknown=8;
@@ -246,7 +236,7 @@ static int solved() {
     CHECK(!solved_unhurt(reply));
     reply.reply_partial=0; reply.response=harm(false,0,1,0,1);
     CHECK(!solved_unhurt(reply));
-    reply.response=0; reply.light_cost=harm(true,0,0,0);
+    reply.response=0; reply.sampled_events=1;
     CHECK(!solved_unhurt(reply));
     return 0;
 }

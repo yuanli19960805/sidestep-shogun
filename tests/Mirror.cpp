@@ -53,7 +53,7 @@ static Input duel(int special,int face) {
 static bool winning_move(const Input& p,MoveCode& win) {
     Openings pool={};
     RawMoves moves={pool};
-    legal(p.board,moves,true);
+    legal(p,p.board,moves,true);
     for (int k=0;k<pool.count;++k) {
         AoOutcome outcome={};
         MoveCode move=pool.items[k].first;
@@ -205,42 +205,36 @@ static int eligibility() {
     static Output o;
     o.compared_depth=12;
     Plan z={};
-    z.length=z.turns=z.covered=2; z.horizon=12; z.hits=z.lost=1;
+    z.length=z.turns=z.covered=2; z.horizon=12; z.hits=z.lost=z.hurt_low=1;
     Plan p=z;
-    p.potion=COOL; p.uses=3; p.turns=4;
+    p.potion=COOL; p.dose_at=1; p.uses=3; p.turns=4;
     offer(o,z); offer(o,p); select_policy(o);
     CHECK(!o.best.alive && !o.best.uses); // Spending three only delays death.
     p.alive=p.complete=1;
     CHECK(permission(o,p)==PREVENT_DEATH); // Saves a life even with damage.
     z.alive=z.complete=1; z.lost=3; o.baseline=z;
-    CHECK(permission(o,p)==SAVE_ITEM); // Partial injury mitigation.
+    CHECK(permission(o,p)==PREVENT_DAMAGE); // Same hit count, less HP lost.
     Plan block=p;
     block.uses=block.first_shield_breaks=block.shield_breaks=1;
     block.potion=SHIELD; block.lost=2;
-    o.selection.forced_hit=o.baseline.first_lost=1;
     CHECK(permission(o,block)==PREVENT_DAMAGE);
     block.lost=3;
     CHECK(permission(o,block)==SAVE_ITEM);
-    block.lost=2; o.selection.zero_intact=1;
+    block.lost=2; o.baseline.hurt_low=2;
     CHECK(permission(o,block)==SAVE_ITEM);
-    o.selection.zero_intact=o.selection.forced_hit=o.baseline.first_lost=0;
+    o.baseline.hurt_low=1;
     p.lost=3; CHECK(permission(o,p)==SAVE_ITEM);
     p.hits=p.lost=0;
     CHECK(permission(o,p)==PREVENT_DAMAGE);
     z.revived=1; o.baseline=z;
     CHECK(permission(o,p)==PREVENT_REVIVAL);
-    p.complete=0; p.boundary=1; p.covered=1;
-    CHECK(permission(o,p)==SAVE_ITEM); // Too short to compare.
-    p.boundary=0; p.model_unknown=8; p.covered=2;
-    CHECK(permission(o,p)==SAVE_ITEM);
-    o.baseline.model_unknown=8;
-    CHECK(permission(o,p)==SAVE_ITEM);
-    o.selection.immediate=1;
-    CHECK(permission(o,p)==LOCAL_SURVIVAL);
-    p.split=p.samples=1; p.span=2;
-    CHECK(permission(o,p)==SAVE_ITEM);
-    o.selection.immediate=0;
-    z.hits=z.lost=z.revived=0; z.shield_breaks=1;
+    p.potion=NONE; p.before[1]=COOL; p.dose_at=2; p.uses=1;
+    o.baseline.hurt_low=2;
+    CHECK(permission(o,p)==PREVENT_REVIVAL);
+    p.split=1; CHECK(permission(o,p)==SAVE_ITEM);
+    p.split=0; o.baseline.split=1; CHECK(permission(o,p)==SAVE_ITEM);
+    o.baseline=z;
+    z.hits=z.lost=z.revived=z.hurt_low=0; z.shield_breaks=1;
     p=z; p.shield_breaks=0; p.uses=1; p.potion=SHIELD;
     offer(o,p); offer(o,z); select_policy(o);
     CHECK(clean_win(o.best) && !o.best.uses && o.best.shield_breaks);

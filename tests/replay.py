@@ -49,7 +49,15 @@ def check_budget(cb, engine, result):
         if result.budget > cb.PLAN_CAPACITY:
             raise ValueError("Search exceeds reference capacity")
         return
-    # Older references export their own multipliers. Current builds use one unit.
+    if hasattr(cb, "FOLLOW_ROUTE"):
+        s, first = result.selection, result.extra
+        if (s.stop or result.review or result.extension or result.budget != unit or unit > engine.slots
+                or not 0 < first.first_attempts <= first.first_budget <= unit
+                or first.first_attempts > result.attempts
+                or s.zero_routes + s.mixed_routes + result.dice_trials != result.attempts):
+            raise ValueError("Invalid fresh-search allocation")
+        return
+    # Older references export their own multipliers.
     normal = getattr(cb, "NORMAL_UNITS", 1)
     danger = getattr(cb, "DANGER_UNITS", 1)
     baseline = result.extra.first_budget

@@ -26,13 +26,7 @@ static Input duel() {
 
 static Plan candidate(int root,int progress) {
     Plan p={};
-    p.root=root; p.alive=1; p.horizon=p.length=p.turns=MAIN_LIMIT;
-    p.progress=progress>0; p.first_progress=progress?progress:MAIN_LIMIT+1;
+    p.root=root; p.alive=1; p.horizon=p.length=p.turns=12;
+    p.progress=progress>0; p.first_progress=progress?progress:12+1;
     return p;
-}
-
-static void window(int idle,int progress) {
-    out.hybrid={};
-    out.hybrid.idle=idle; out.hybrid.remaining=hi(0,DEPTH-idle);
-    out.best=candidate(0,progress); out.count=0;
 }

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 F9_DEPTH = 12  # Request and reply slot. The primary search uses 12 paid turns.
-CUDA_VERSION = "CUDA 10.1.2"
+CUDA_VERSION = "CUDA 10.1.3"
 
 
 def basic():

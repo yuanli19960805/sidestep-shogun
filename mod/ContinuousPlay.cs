@@ -14,6 +14,14 @@ public partial class StateLoggerPlugin
     private KeyLatch combatKey, runKey;
     private static bool nativeUnavailable;
 
+    // Keep the input listener alive across the title-to-combat transition
+    // even on a fresh BepInEx installation with a visible manager object.
+    private void OnEnable()
+    {
+        gameObject.hideFlags = HideFlags.HideAndDontSave;
+        DontDestroyOnLoad(gameObject);
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
 

@@ -28,10 +28,10 @@ MAIN_LIMIT = 16
 STANDARD_DEPTH = 12
 BLOCK_THREADS = 64
 REDUCE_THREADS = 128
-DEFAULT_SLOTS = 4096   # Also used by the rescue frontier.
+DEFAULT_SLOTS = 4096
 MAX_SLOTS = 67108864
 ACTION_CAP = 2 * DEPTH
-VERSION = "CUDA 10.1.2"
+VERSION = "CUDA 10.1.3"
 try:
     from sidestep_worker import report_progress
 except ImportError:
@@ -82,7 +82,7 @@ class Board(C.Structure):
                 ("hazards", Hazard * ARENA_EFFECTS)] + integers("count cells tiles_count queued") + [
         ("queue", I * STACK)
     ] + integers("special swap_charge swap_cooldown two_way shadow wave held last won wave_landed boosted potions "
-                 "trap_count hazard_count lights lights_guessed previous_hp invalid free_flip_used feather coins scenario chance_count chance_span first_span unknown") + [
+                 "trap_count hazard_count lights relit previous_hp invalid free_flip_used feather coins scenario chance_count chance_span first_span unknown") + [
         ("stock", I * 9), ("drops", I * 48)
     ] + integers("drop_count bag_slots bag_count collected picked_mask uncertain_loot "
                  "first_item first_cell acquired_value opened_slot spent_value trade consumptions smoke_mask statue_mode statue_space copy_slot copy_weight") + [
@@ -117,8 +117,8 @@ class Plan(C.Structure):
         "length potion lost first_lost clear alive score shield_breaks first_shield_breaks revived root "
         "special_steps special_high progress first_progress continued statue_value statue_fell "
         "hits first_hits turns uses split span horizon boundary model_unknown urgent readiness complete samples scenario_index "
-        "collected pickup_mask pickup_at pickup_cell pickup_type secondary secondary_at trade stock_gain first_pickups potion_healing response light_cost reply_partial first_revived "
-        "mass clean_mass hit_mass lost_mass enemy_mass observed_draws hidden_retries sampled_events spawn_count wave_count spawn_trials projected_coins projected_items") + [("before", C.c_uint * ACTION_CAP)] + integers("policy_commands policy_equips delay covered arrival first_kill checkpoint safe_paid boss_damage boss_at boss_reply boss_pending pending_at boss_threat intact dose_at first_paid wave_ready")
+        "collected pickup_mask pickup_at pickup_cell pickup_type secondary secondary_at trade stock_gain first_pickups potion_healing response reply_partial first_revived "
+        "mass clean_mass hit_mass lost_mass enemy_mass observed_draws hidden_retries sampled_events spawn_count wave_count spawn_trials projected_coins projected_items") + [("before", C.c_uint * ACTION_CAP)] + integers("policy_commands policy_equips delay covered arrival first_kill checkpoint safe_paid boss_damage boss_at boss_reply boss_pending pending_at boss_threat intact dose_at first_paid wave_ready") + [("hurt_low", C.c_uint), ("hurt_high", C.c_uint)]
 
     def used_special(self, index):
         bits = self.special_high if index >= 32 else self.special_steps
@@ -158,8 +158,8 @@ class RiskReport(C.Structure):
 
 
 class ExtraReport(C.Structure):
-    _fields_ = integers("flags next_due delayed elite cutoff checked layouts reply_shield "
-                        "draws draw_roots draw_warnings draw_trials draw_partial light_partial "
+    _fields_ = integers("flags next_due delayed elite cutoff checked "
+                        "draws draw_roots draw_warnings draw_trials draw_partial "
                         "first_budget first_attempts batches bonus_unique bonus_adopted")
 
 
@@ -174,7 +174,7 @@ class HybridReport(C.Structure):
 class Selection(C.Structure):
     _fields_ = integers("zero_target mixed_target review_target zero_routes mixed_routes "
                         "reason immediate emergency omissions delays action_limit dose_limit partial_groups dice_reserved bound replay_status advancing stop zero_intact "
-                        "escape_checks escape_branches escape_turns rescue_checks rescue_outcomes pressure_checks lethal_checks forced_hit")
+                        "opening_routes one_change_routes two_change_routes item_changes forced_hit impact_steps")
 
 
 class SearchReport(C.Structure):
@@ -195,9 +195,7 @@ def output_layout(slots):
     class Output(C.Structure):
         _anonymous_ = ("report",)
         _fields_ = [("report", SearchReport), ("plans", Plan * capacity), ("table", I * table_size),
-                    ("pair_table", I * table_size), ("roots_seen", I * (MAX_FIRST * POTION_ARMS)),
-                    ("by_window", Plan * (MAIN_LIMIT + 1)), ("local", Plan), ("advance", Plan), ("evade", Plan),
-                    ("pressure", Plan), ("protection", Plan * 2), ("escape_prefix", Plan), ("covered_escape", Plan)]
+                    ("pair_table", I * table_size), ("roots_seen", I * (MAX_FIRST * POTION_ARMS))]
     return Output
 
 
@@ -637,7 +635,7 @@ def encode(state, *, skills=None, coins=0, free_flip_used=None, retaliation=None
                 cells = sorted(cells)
             hazard.groups[j] = sum((cell + 1) << (4 * offset) for offset, cell in enumerate(cells))
     board.lights = -1 if state.lit_cells is None else sum(1 << c for c in set(state.lit_cells))
-    board.lights_guessed = state.lights_guessed
+    board.relit = 0
     board.previous_hp = state.nobunaga_hp_last_turn if state.nobunaga_hp_last_turn is not None else -1
     board.bag_count = len(state.potions)
     if state.visible_slots and state.visible_count is not None and state.visible_count != board.bag_count:
@@ -942,19 +940,17 @@ class CudaSearch:
         check(bind(drv, "cuModuleLoadData", C.POINTER(P), P)(
             C.byref(self.module), image), "cuModuleLoadData")
         self.functions = {}
-        for n in ("dice_baseline", "assess_dice",
-                  "choose_dice", "inspect_step", "inspect_draws", "inspect_paths", "layout", "v8_begin", "v8_follow", "v8_openings", "v8_pack",
-                  "v8_branch", "v8_mixed", "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_schedule",
-                  "v8_focus", "v8_choose", "v8_end", "risk_begin", "risk_expand",
-                     "risk_refill", "risk_keep", "risk_merge", "risk_advance", "risk_finish", "extra_probe",
-                     "breadth_begin", "breadth_finish", "breadth_publish", "keep_route"):
+        for n in ("dice_baseline", "assess_dice", "choose_dice", "inspect_step", "inspect_draws",
+                  "inspect_paths", "layout", "v8_begin", "v8_openings", "v8_pack", "v8_branch",
+                  "v8_seed", "v8_layer", "v8_reserve", "v8_outcomes", "v8_reduce", "v8_choose",
+                  "v8_end", "extra_probe", "breadth_begin", "breadth_finish"):
             f = P()
             check(bind(drv, "cuModuleGetFunction", C.POINTER(P), P, C.c_char_p)(C.byref(f), self.module, n.encode()), n)
             self.functions[n] = f
         self.active_blocks = {}
         if hasattr(drv, "cuOccupancyMaxActiveBlocksPerMultiprocessor"):
             occupancy = bind(drv, "cuOccupancyMaxActiveBlocksPerMultiprocessor", C.POINTER(I), P, I, N)
-            for name in ("v8_seed", "v8_layer", "v8_focus", "v8_outcomes"):
+            for name in ("v8_seed", "v8_layer", "v8_outcomes"):
                 blocks = I()
                 check(occupancy(C.byref(blocks), self.functions[name], BLOCK_THREADS, 0),
                       "CUDA occupancy " + name)
@@ -980,7 +976,7 @@ class CudaSearch:
     def call(self, name, count, threads, *args):
         # Extra blocks only share the work inside a route. Each kernel
         # keeps the same logical route count and seeds, including tail batches.
-        if name in ("v8_layer", "v8_focus", "v8_outcomes", "v8_seed"):
+        if name in ("v8_layer", "v8_outcomes", "v8_seed"):
             count *= 4
         pointers = (P * len(args))(*(C.addressof(arg) for arg in args))
         check(self.launch(self.functions[name], (count + threads - 1) // threads, 1, 1,
@@ -1091,38 +1087,17 @@ class CudaSearch:
             check(self.async_clear(result, 0, C.sizeof(self.output_type), self.stream), "capture reset")
         else:
             check(self.clear(result, 0, C.sizeof(self.output_type)), "reset output")
-        lanes = self.route_unit
-        self.call("v8_begin", POTION_ARMS, POTION_ARMS, q, pool, work, result, history)
-        self.call("v8_follow", 1, 1, q, pool, work, result)
-        self.call("v8_openings", MAX_FIRST * POTION_ARMS, BLOCK_THREADS, q, pool, work)
+        self.call("v8_begin", 1, 1, q, pool, work, result, history)
+        self.call("v8_openings", MAX_FIRST, BLOCK_THREADS, q, pool, work)
         self.call("v8_pack", 1, 1, q, pool, work, result)
-        # All phase decisions stay on the device. Both launch modes use the same
-        # kernels and read a single result after the primary/paired work.
-        for batch in range(3):
-            if batch:
-                self.call("v8_branch", 1, 1, q, pool, work, result, I(batch))
-            if batch == 2:
-                self.call("v8_begin", POTION_ARMS, POTION_ARMS, q, pool, work, result, history)
-                self.call("v8_openings", MAX_FIRST * POTION_ARMS, BLOCK_THREADS, q, pool, work)
-                self.call("v8_mixed", 1, 1, q, pool, work, result)
+        self._primary_batch()
+        # Both repair passes operate on the latest no-item incumbent.
+        for change in (1, 2):
+            self.call("v8_branch", 1, 1, q, work, result, I(change))
             self._primary_batch()
-        for phase in (1, 2):
-            self.call("v8_schedule", 16, 16, q, pool, work, result, I(phase))
-            self.call("v8_focus", lanes, BLOCK_THREADS, q, pool, work, result)
-            self._reduce_batch()
-        self.call("v8_choose", 1, 1, q, work, result)
-        self.call("risk_begin", 128, 128, q, pool, work, result)
-        for level in range(2 * MAIN_LIMIT):
-            self.call("risk_expand", 2048, 64, q, pool, work, result, I(level))
-            self.call("risk_refill", 128, 128, work, result, I(level))
-            self.call("risk_keep", 2048, 64, q, work, I(level))
-            self.call("risk_merge", 2048, 64, q, work, result, I(level))
-            self.call("risk_advance", 128, 128, q, work, result, I(level))
-        self.call("risk_finish", 1, 1, q, work, result)
-        self.call("dice_baseline", POTION_ARMS, POTION_ARMS, q, result)
-        self.call("assess_dice", DICE_OUTCOME_LIMIT, 64, q, result)
-        self.call("choose_dice", 1, 1, result)
-        self.call("v8_end", 1, 1, q, pool, result, history)
+        # Unused random-outcome slots stay in the no-item search.
+        for _ in range(4):
+            self._next_batch()
         self.call("extra_probe", 1, 1, q, work, result, history)
         if capture:
             check(self.async_download(self.outbox, result, C.sizeof(SearchReport), self.stream),
@@ -1141,59 +1116,61 @@ class CudaSearch:
             self.call("v8_layer", self.route_unit, BLOCK_THREADS, q, pool, work, result, I(level))
         self._reduce_batch()
 
+
+    def _next_batch(self):
+        q, _, work, result, _ = self._auto
+        self.call("breadth_begin", 1, 1, q, work, result)
+        self._primary_batch()
+        self.call("breadth_finish", 1, 1, work, result)
+
     def _fill_unit(self, report):
-        # Tail batches complete the same unit, including any chance groups.
-        base = self.route_unit
-        if not (0 <= report.attempts <= report.extra.first_budget == report.budget == base):
-            raise CudaUnavailable("invalid initial search allocation")
         q, pool, work, result, history = self._auto
         start = time.perf_counter()
-        reason = None
-        reads = 0
-        for _ in range(19):
-            if report.selection.stop:
-                reason = SEARCH_STOPS[report.selection.stop]
-                break
-            if report.attempts >= base:
-                break
-            if zero_item_finish(report, shields_ok=False) and finish_cost(report.certified)[2] == 1:
-                reason = "minimumCost"
-                break
-            if (zero_item_finish(report, shields_ok=False) and finish_cost(report.certified)[2] <= 2
-                    and report.first_covered == report.first_available):
-                reason = "shortZeroFinish"
-                break
-            if report.selection.emergency:
-                reason = "observeAgain"
-                break
-            before = report.attempts
-            self.call("breadth_begin", 1, 1, q, work, result)
-            self._primary_batch()
-            self.call("breadth_finish", 1, 1, work, result)
-            check(self.download(C.byref(report), result, C.sizeof(report)), "read breadth counters")
-            reads += 1
-            report_progress()
-            if not (before <= report.attempts <= report.budget == base):
-                raise CudaUnavailable("invalid supplemental search allocation")
-            if report.attempts == before:
-                reason = reason or "noMoreRoutes"
-                break
+        reads = 1
+        reason = "targetReached"
+        limit = report.budget
+        def finish_batch(ceiling):
+            nonlocal reads, reason
+            while report.attempts + report.selection.dice_reserved < ceiling:
+                if zero_item_finish(report, shields_ok=False) and finish_cost(report.certified)[2] == 1:
+                    reason = "minimumCost"
+                    break
+                before = report.attempts
+                self._next_batch()
+                check(self.download(C.byref(report), result, C.sizeof(report)), "read search counters")
+                report_progress()
+                reads += 1
+                if not before <= report.attempts <= limit:
+                    raise CudaUnavailable("search exceeded its route budget")
+                if report.attempts == before:
+                    reason = "noMoreRoutes"
+                    break
+        if report.selection.stop:
+            reason = SEARCH_STOPS[report.selection.stop]
+        elif not (0 <= report.attempts <= limit == self.route_unit):
+            raise CudaUnavailable("inconsistent initial search budget")
         else:
-            if report.attempts < report.budget:
-                reason = reason or "batchLimit"
-        if report.extra.batches:
-            self.call("breadth_publish", 1, 1, q, pool, work, result, history)
-            check(self.download(C.byref(report), result, C.sizeof(report)), "read joint decision")
-            reads += 1
-        end = time.perf_counter()
+            # Exact outcome group sizes vary. Finish the no-item allocation
+            # before deciding whether any inventory branches are justified.
+            finish_batch(report.extra.first_budget)
+            if report.attempts < limit and reason != "minimumCost":
+                self.call("v8_branch", 1, 1, q, work, result, I(3))
+                self._primary_batch()
+                check(self.download(C.byref(report), result, C.sizeof(report)), "read allocation")
+                reads += 1
+                reason = "targetReached"
+                finish_batch(limit)
+        self.call("v8_choose", 1, 1, q, work, result)
+        if report.selection.dice_reserved and not report.best.alive:
+            self.call("dice_baseline", POTION_ARMS, POTION_ARMS, q, result)
+            self.call("assess_dice", DICE_OUTCOME_LIMIT, BLOCK_THREADS, q, result)
+            self.call("choose_dice", 1, 1, result)
+        self.call("v8_end", 1, 1, q, work, result, history)
+        check(self.download(C.byref(report), result, C.sizeof(report)), "read chosen command")
+        elapsed = time.perf_counter() - start
         report.readbacks = reads + 1
-        report.extra_timing = {
-            "scoutSeconds": 0.0,
-            "breadthSeconds": round(end - start, 4),
-            "baselineComplete": report.attempts >= base,
-            "stopReason": reason or "targetReached",
-        }
-        return end - start
+        report.extra_timing = {"breadthSeconds":round(elapsed,4), "stopReason":reason}
+        return elapsed
 
     def search(self, inp, *, require_progress=False, prior=None, keep_plans=False, snapshot=None):
         check(self.current(self.context), "cuCtxSetCurrent")
@@ -1264,19 +1241,19 @@ class CudaSearch:
         extra_elapsed = self._fill_unit(report)
         timing = report.extra_timing
         readbacks = report.readbacks
-        if not report.selection.stop and report.hybrid.checked and report.hybrid.warm and not prior and not report.best.uses:
-            start = time.perf_counter()
-            self.call("keep_route", 128, 128, q, self._auto[2], result, self._auto[4])
-            check(self.download(C.byref(report), result, C.sizeof(report)), "read continuation")
-            readbacks += 1
-            main_ms += (time.perf_counter() - start) * 1000
         if not report.staged or not (report.best.length or report.best.potion):
             raise CudaUnavailable("GPU found no complete playable candidate on this board")
-        if (not 0 < report.attempts <= report.budget == req.budget == self.route_unit or
-                not 0 <= report.count <= report.attempts or
-                min(report.primary, report.siblings, report.review, report.extension, report.dice_trials) < 0 or
-                report.attempts != report.primary + report.siblings + report.review + report.extension + report.dice_trials):
-            raise CudaUnavailable("inconsistent device route budget")
+
+        if report.selection.stop:
+            if not (req.follow and report.selection.stop in (FOLLOW_SEQUENCE, FOLLOW_ROUTE) and report.best.continued
+                    and report.hybrid.checked and report.hybrid.warm and report.budget == report.attempts == 0):
+                raise CudaUnavailable("invalid route continuation")
+        elif not (0 < report.attempts <= report.budget == req.budget == self.route_unit):
+            raise CudaUnavailable("invalid search budget")
+        if not (0 <= report.count <= report.attempts and report.review == report.extension == 0
+                and min(report.primary, report.siblings, report.dice_trials) >= 0
+                and report.attempts == report.primary + report.siblings + report.dice_trials):
+            raise CudaUnavailable("inconsistent device route counts")
         if keep_plans:
             report = self.output_type()
             check(self.download(C.byref(report), result, C.sizeof(report)), "read diagnostic plans")
@@ -1298,81 +1275,24 @@ class CudaSearch:
             "mode": "normal",
         }
         schedule = report.selection
-        review = report.attempts - schedule.zero_routes - schedule.mixed_routes - report.dice_trials
-        if (schedule.zero_target + schedule.mixed_target + schedule.review_target != report.budget or
-                min(schedule.zero_routes, schedule.mixed_routes, review, report.dice_trials) < 0 or
-                schedule.zero_routes + schedule.mixed_routes < report.primary or
-                review < report.review + report.extension or
-                (schedule.zero_routes < 1 and schedule.stop not in FOLLOW_STOPS)):
-            raise CudaUnavailable("inconsistent adaptive allocation")
-        if schedule.stop:
-            plan = report.best
-            paired = schedule.stop == FOLLOW_DOSE
-            pressure = schedule.stop == READY_BOSS
-            boss_replay = schedule.stop == FOLLOW_BOSS
-            rescue = schedule.stop == FOLLOW_RESCUE
-            if rescue and (not plan.checkpoint or not plan.alive or plan.length != 1
-                           or plan.covered != 1 or plan.turns != 1 or plan.revived or plan.first_revived
-                           or plan.complete or plan.boundary or plan.sampled_events or plan.model_unknown
-                           or plan.response or plan.light_cost or plan.reply_partial
-                           or plan.split and not (plan.split == 1 and 0 < plan.span == plan.samples <= 12)
-                           or bytes(plan) != bytes(report.baseline)):
-                raise CudaUnavailable("unverified post-item command")
-            if pressure:
-                hp = max((u.hp for u in req.data.board.units[1:req.data.board.count]
-                          if u.flags & 64 and KIND[u.kind] != "TwinSideBoss"), default=0)
-                if (schedule.advancing != 3 or not boss_window(plan)
-                        or plan.boss_threat and plan.safe_paid <= plan.boss_at // 512 + 1
-                        or plan.boss_at // 512 > 3 or not 0 < hp <= 10 * plan.boss_damage
-                        or not report.first_available or report.first_covered != report.first_available):
-                    raise CudaUnavailable("unconfirmed boss attack")
-            if boss_replay and (schedule.advancing != 3 or not boss_window(plan)
-                                or not plan.checkpoint or plan.boss_reply != plan.length
-                                or plan.safe_paid != plan.turns or plan.model_unknown
-                                or schedule.bound != plan.boss_at or plan.arrival > plan.boss_at):
-                raise CudaUnavailable("unverified boss sequence")
-            if (schedule.stop not in (*FOLLOW_STOPS, SHORT_FINISH, READY_IMPACT, READY_BOSS)
-                    or not (pressure or rescue) and (plan.split and not boss_replay or plan.sampled_events or plan.reply_partial
-                        or any(protected_risk(plan)) or plan.model_unknown & ~(1 if plan.boundary else 0))
-                    or schedule.mixed_routes or report.dice_trials
-                    or not paired and (plan.uses or plan.potion or any(plan.before) or schedule.reason)):
-                raise CudaUnavailable("unverified shortcut")
-            checks = 3 if paired else plan.span if (boss_replay or rescue) and plan.split else 1
-            if schedule.stop in FOLLOW_STOPS and (
-                    not req.follow or not plan.continued or schedule.replay_status != 1 or
-                    not report.hybrid.checked or not report.hybrid.warm or (not rescue and not plan.arrival) or
-                    report.attempts != checks or report.review != checks or report.primary or report.siblings or
-                    plan.first_pickups or plan.collected or report.hybrid.edges):
-                raise CudaUnavailable("sequence does not match the current board")
-            if paired and (schedule.reason not in (1, 2, 3) or schedule.omissions != 1
-                           or not scheduled_finish(plan) or not report.baseline.length
-                           or report.baseline.alive and not report.baseline.complete
-                           or report.baseline.model_unknown or report.baseline.split or report.baseline.collected
-                           or not covered(report.baseline, report.compared_depth)):
-                raise CudaUnavailable("scheduled dose lacks a verified item-free comparison")
-            if schedule.stop == SHORT_FINISH and (not confirmed_unhurt(plan) or plan.length > 3):
-                raise CudaUnavailable("unconfirmed short finish")
-            if schedule.stop == READY_IMPACT and not (
-                    plan.boundary and plan.arrival in (1, 513) and plan.first_kill == plan.arrival and
-                    plan.actions[0].kind == MOVE.index("Attack") and not plan.urgent and plan.covered == plan.turns):
-                raise CudaUnavailable("unconfirmed immediate strike")
+
+        if (schedule.zero_target + schedule.mixed_target != report.budget or schedule.review_target
+                or schedule.zero_routes + schedule.mixed_routes + report.dice_trials != report.attempts
+                or min(schedule.zero_routes, schedule.mixed_routes) < 0
+                or schedule.zero_routes != schedule.opening_routes + schedule.one_change_routes + schedule.two_change_routes
+                or (not schedule.stop and not schedule.zero_routes)):
+            raise CudaUnavailable("inconsistent allocation")
         report.stages = [
             dict(name="zero", target=schedule.zero_target, evaluated=schedule.zero_routes, allowPotions=False),
-            dict(name="rescue", target=schedule.mixed_target,
-                 evaluated=schedule.mixed_routes + report.dice_trials, allowPotions=bool(schedule.mixed_target)),
-            dict(name="review", target=schedule.review_target, evaluated=review,
-                 allowPotions=bool(schedule.mixed_target)),
+            dict(name="rescue", target=schedule.mixed_target, evaluated=schedule.mixed_routes + report.dice_trials,
+                 allowPotions=bool(schedule.mixed_target))
         ]
         if context is not None and not require_progress and prior is None and not keep_plans:
-            if (prepared_route(report.best) or
-                    (schedule.advancing == 3 and prepared_pressure(report.best))):
+            plan = report.best
+            if plan.potion and plan.potion < DICE:
+                self._route_context = continuation_context(snapshot, plan.potion)
+            elif plan.length > 1:
                 self._route_context = context
-            elif ((schedule.reason in (1, 2, 3) and scheduled_finish(report.best))
-                  or (schedule.reason == 4 and report.best.checkpoint)
-                  or (schedule.reason in (1, 2, 3, 4, 6) and prepared_after_dose(report.best))):
-                # The only allowed inventory change is the exact item that
-                # this very result committed. The device verifies its effect.
-                self._route_context = continuation_context(snapshot, report.best.potion)
         return report
 
     def inspect(self, state, move, *, potion=0, scenario=0, simulation_seed=0, **skills):
@@ -1424,7 +1344,7 @@ def decision_reason(a, b, repeating):
         return "unhurtFinish"
     if not (a.alive or b.alive) and a.turns != b.turns:
         return "delayLethal"
-    for label, x, y in zip(("survival", "revived", "lost", "hits"),
+    for label, x, y in zip(("survival", "revived", "hits", "lost"),
                            protected_risk(a)[:4], protected_risk(b)[:4]):
         if x != y:
             return label
@@ -1439,26 +1359,6 @@ def decision_reason(a, b, repeating):
     return "tie"
 
 
-def risk_metrics(r):
-    reasons = [reason for bit, reason in (
-        (1,"forecastDamage"), (2,"forecastShieldBreak"), (4,"deathOrRevival"),
-        (8,"dangerAtCutoff"), (16,"immediateThreat"), (32,"recheckConsumable"),
-        (64,"lowHP"), (128,"partlyKnownVolley"), (256,"iwaoWaveDash")) if r.cause & bit]
-    return {"triggered": bool(r.cause), "reasons": reasons, "roots": r.roots,
-            "attempts": r.attempts, "unit": "additional candidate transitions",
-            "completed": r.completed, "actionLayers": r.depth, "width": r.width,
-            "retained": r.kept, "peakFrontier": r.peak, "omittedByCap": r.discarded,
-            "uncertainSkipped": r.uncertain, "verificationSteps": r.replayed,
-            "comparedWithoutItem": r.paired == 1, "improved": bool(r.improved),
-            "withoutItemStatus": {0:"notRequested", 1:"compared", -1:"moveUnavailable",
-                                  -2:"unresolvedDraw", -3:"shortHorizon", -4:"incomparable", -5:"budget"}[r.paired],
-            "initialSurvived": bool(r.initial_alive), "initialHits": r.initial_hits,
-            "initialHpLost": r.initial_lost, "initialShieldBreaks": r.initial_shields,
-            "initialRevivals": r.initial_revived, "initialUses": r.initial_uses,
-            "initialFirstHpLost": r.initial_first_lost, "initialFirstShieldBreaks": r.initial_first_shields,
-            "waitHpLost": r.wait_lost, "waitShieldBreaks": r.wait_shields}
-
-
 def reply_cost(v):
     return {"dead": bool(v & (1 << 28)), "revivals": (v >> 26) & 3, "hits": (v >> 8) & 255,
             "hpLost": (v >> 16) & 1023, "shieldBreaks": v & 255}
@@ -1469,19 +1369,19 @@ def dice_risk(v):
     if v is None:
         return None, None
     severity, rest = divmod(v, 1 << 18)
-    hp, hits = divmod(rest, 256)
+    hits, hp = divmod(rest, 1024)
     return severity * 1024 + hp, hits if severity < 4 else None
 
 
 def confirmed_unhurt(p):
     return bool(p.complete and p.alive and not (p.hits or p.lost or p.revived or p.reply_partial or
-                p.sampled_events or p.model_unknown & ~64 or p.response >= 256 or p.light_cost >= 256) and
+                p.sampled_events or p.model_unknown & ~64 or p.response >= 256) and
                 (not p.split or 0 < p.span == p.samples))
 
 
 def finish_cost(p):
     # A policy may cost more than its displayed branch.
-    shields = min(255, max(p.shield_breaks + p.light_cost,
+    shields = min(255, max(p.shield_breaks,
                           p.first_shield_breaks + p.response if p.response else 0))
     if p.policy_commands:
         return p.uses, shields, p.policy_commands, p.policy_equips, p.turns
@@ -1495,7 +1395,7 @@ def finish_order(plan):
     return (*finish_cost(plan), -plan.delay if plan.uses else 0, plan.potion, commands, plan.root)
 
 
-REASONS = ("save", "preventDamage", "preventDeath", "preventRevival", "localSurvival", "rerollSurvival", "protectWindow")
+REASONS = ("save", "preventDamage", "preventDeath", "preventRevival", "unused", "rerollSurvival")
 
 
 def snapshot_key(row):
@@ -1506,10 +1406,9 @@ def snapshot_key(row):
             hashlib.blake2s(content).digest())
 
 
-FOLLOW_SEQUENCE, SHORT_FINISH, READY_IMPACT, FOLLOW_DOSE, READY_BOSS, FOLLOW_BOSS, FOLLOW_RESCUE = range(1, 8)
-FOLLOW_STOPS = (FOLLOW_SEQUENCE, FOLLOW_DOSE, FOLLOW_BOSS, FOLLOW_RESCUE)
-SEARCH_STOPS = ("search", "verifiedSequence", "shortCleanWin", "immediateSafeKill", "scheduledDose", "bossPressure", "verifiedBossSequence", "verifiedRescueStep")
-
+FOLLOW_SEQUENCE = 1
+FOLLOW_ROUTE = 2
+SEARCH_STOPS = ("search", "sameTurnContinuation", "plannedSequence")
 
 def continuation_context(row, spent=0):
     """Identity not encoded by the simulator, including physical inventory order."""
@@ -1524,15 +1423,6 @@ def continuation_context(row, spent=0):
              [(t["attack"].get("name"), t["attack"].get("level")) for t in row.get("tiles", ())])
     actors = frozenset((x.get("memory") or {}).get("actorId") for x in row.get("enemies", ()))
     return json.dumps(equal, sort_keys=True, separators=(",", ":"), allow_nan=False), actors
-
-
-def scheduled_finish(plan):
-    if (not plan.length or plan.uses != 1 or plan.potion == DICE or not confirmed_unhurt(plan)
-            or any(protected_risk(plan)) or plan.split or plan.boundary or plan.model_unknown
-            or plan.collected or plan.first_pickups or plan.secondary):
-        return False
-    doses = plan.consumables()
-    return len(doses) == 1 and doses[0]["source"] == "held"
 
 
 def dose_schedule(plan, data, turn):
@@ -1553,39 +1443,6 @@ def dose_schedule(plan, data, turn):
     return doses
 
 
-def boss_window(p):
-    """Conservative damage and one subsequent safe paid turn across every first draw."""
-    turn, index = divmod(p.boss_at, 512)
-    return bool(p.alive and p.boss_damage > 0 and turn >= 1 and 0 < index < p.boss_reply <= p.length
-                and turn + 1 <= p.safe_paid <= p.turns and not p.boundary
-                and not (p.first_hits or p.first_lost or p.first_revived or p.first_shield_breaks or p.first_pickups
-                         or p.potion or p.uses or p.reply_partial or p.response or p.light_cost)
-                and (not p.split or (0 < p.span == p.samples and index <= p.split)))
-
-
-def prepared_pressure(p):
-    return bool(boss_window(p) and p.boss_at % 512 > 1)
-
-
-def prepared_after_dose(p):
-    """An exact inventory change may trigger revalidation, never another item submission."""
-    return bool(p.length and p.alive and 0 < p.potion < DICE and p.uses == 1
-                and not (p.first_pickups or p.collected or p.secondary or any(p.before[:p.length])
-                         or p.reply_partial or p.response or p.light_cost)
-                and p.safe_paid and (not p.split or (p.split > 1 and 0 < p.span == p.samples)))
-
-
-def prepared_route(plan):
-    # Only a deterministic target before the first reveal can be followed.
-    # Reaching that target ends the sequence unless the whole finish is known.
-    goal = plan.arrival % 512
-    return bool(plan.length > 1 and plan.alive and not any(protected_risk(plan))
-                and not (plan.potion or plan.uses or plan.first_pickups or plan.reply_partial
-                         or plan.sampled_events or plan.model_unknown & ~(1 if plan.boundary else 0))
-                and (goal > 1 or plan.complete)
-                and (not plan.split or (goal > 1 and goal < plan.split and 0 < plan.span == plan.samples)))
-
-
 class CurrentSelection(NamedTuple):
     device: object
     source: int
@@ -1604,94 +1461,23 @@ def dice_identity(report):
     return (report.dice_baseline, report.dice_trials, report.dice_outcomes, report.dice_checked, report.dice_worst)
 
 
+
 def protected_risk(p):
-    def cost(packed):
-        return (int(bool(packed & (1 << 28))), packed >> 26 & 3, packed >> 16 & 1023,
-                packed >> 8 & 255, packed & 255)
-
-    def add(a, packed):
-        if packed >= 1 << 29:
-            return (2, 0, 0, 0, 0)
-        return tuple(min(limit, x + y) for x, y, limit in zip(a, cost(packed), (1, 3, 1023, 255, 255)))
-
-    actual = add((int(not p.alive), p.revived, p.lost, p.hits, p.shield_breaks), p.light_cost)
-    if p.response:
-        opening = (0, p.first_revived, p.first_lost, p.first_hits, p.first_shield_breaks)
-        actual = max(actual, add(opening, p.response))
-    return actual
+    return (int(not p.alive), min(p.revived, 3), min(p.hits, 255), min(p.lost, 1023), min(p.shield_breaks, 255))
 
 
-def covered(p, depth):
-    return bool(p.length and not p.reply_partial and not p.sampled_events
-                and not p.model_unknown & ~(65 if p.boundary else 64)
-                and (not p.split or p.span > 0 and p.samples == p.span)
-                and (p.complete or not p.alive or p.boundary or p.covered >= depth))
-
-
-def paid_before_draw(p):
-    if not p.split:
-        return True
-    return bool(p.uses == 1 and 2 <= p.split <= p.length and 0 < p.span == p.samples and
-                any(m.kind in (0, 1, 2, 5) for m in p.actions[:p.split - 1]))
-
-
-def protects_window(report, p):
-    """Check the known window or a matched immediate shield block."""
-    z = report.baseline
-    due = z.intact + 1
-    if (not z.length or z.complete or z.uses or not z.lost or z.reply_partial
-            or z.response or z.light_cost
-            or not 1 <= due <= min(2, z.covered) or report.selection.zero_intact >= due
-            or not p.length or not p.alive or p.uses != 1 or p.potion == DICE or p.before[0]
-            or p.collected or p.first_pickups or p.reply_partial or p.response or p.light_cost
-            or p.revived or p.first_hits or p.first_lost or p.first_revived
-            or not 1 <= p.dose_at <= due
-            or p.split and not 0 < p.span == p.samples):
-        return False
-    if p.first_shield_breaks and not (p.potion and p.first_shield_breaks == p.dose_at == 1
-            and p.first_paid and p.split != 1 and not p.model_unknown & 8):
-        return False
-    if report.selection.forced_hit and z.first_lost and due == 1:
-        until = min(p.intact, p.covered) if p.first_shield_breaks else p.safe_paid
-        return bool(p.potion and min(2, z.covered) <= until <= p.turns)
-    if not z.alive or covered(z, report.compared_depth):
-        return False
-    if p.first_shield_breaks:
-        return (p.potion == SHIELD and p.intact >= p.covered >= z.covered
-                and z.first_lost > 0 and not z.first_shield_breaks and z.split != 1
-                and z.first_paid and not z.model_unknown & 8
-                and (not z.split or 0 < z.span == z.samples)
-                and bytes(p.actions[0]) == bytes(z.actions[0]))
-    if not max(due + 1, z.covered) <= p.safe_paid <= p.turns:
-        return False
-    if p.potion:
-        return p.dose_at == 1
-    return 0 < next((n for n in p.before[1:p.split or p.length] if n), 0) < DICE
-
-
-def comparable_relief(report, p):
-    z, depth = report.baseline, report.compared_depth
-    if not covered(z, depth):
-        return False
-    if p.complete:
-        return True
-    if z.complete and z.alive and not z.revived and protected_risk(z)[:2] == (0, 0):
-        return False
-    if p.covered >= min(z.turns, depth):
-        return True
-    return bool(p.wave_ready and not p.urgent and not p.collected and not any(protected_risk(p)[:4])
-                and (p.clear or (p.first_kill and z.wave_ready and report.selection.forced_hit
-                     and not report.selection.zero_intact)))
+def injury_commands(p):
+    mask = p.hurt_low | p.hurt_high << 32
+    return [k for k in range(p.length) if mask & (1 << k)]
 
 
 def authorization_reason(report, plan):
-    """Recompute the eligibility gate from this search's frozen control."""
+    """Check the selected first item against this board's no-item result. No simulations."""
     if not plan.uses:
         return None if plan.potion or any(plan.before) else 0
     control = report.baseline
-    depth = report.compared_depth
-    if (control.uses or control.potion or any(control.before) or confirmed_unhurt(control)
-            or not plan.alive or plan.uses < 1 or not report.selection.mixed_target):
+    if (control.uses or control.potion or any(control.before) or not control.length or not plan.alive
+            or not (control.hits or control.lost or control.revived)):
         return None
     if plan.potion == DICE:
         if (not plan.length and plan.uses == 1 and control.length and not control.alive
@@ -1700,54 +1486,16 @@ def authorization_reason(report, plan):
                 and DICE_DEATH <= report.dice_baseline < DICE_UNKNOWN and 0 <= report.dice_worst < DICE_DEATH):
             return 5
         return None
-    if plan.checkpoint:
-        s = report.selection
-        first = plan.span if plan.split else 1
-        if not (s.immediate and s.emergency and 0 < first <= 12
-                and first <= s.rescue_outcomes <= 12 * first
-                and s.rescue_outcomes + first + 2 <= s.rescue_checks
-                and s.rescue_checks + s.lethal_checks <= report.review
-                and control.length and not control.alive and control.turns == control.covered == 1
-                and (not control.split or s.lethal_checks > 0 and 0 < control.span == control.samples)
-                and not (control.model_unknown or control.sampled_events or control.revived
-                         or control.reply_partial or control.response or control.light_cost)
-                and 0 < plan.potion < DICE and plan.uses == plan.length == plan.turns == plan.covered == 1
-                and (not plan.split or plan.split == 1 and plan.samples == first)
-                and not (plan.revived or plan.first_revived or plan.collected or plan.model_unknown
-                         or plan.sampled_events or plan.complete or plan.boundary or any(plan.before)
-                         or plan.reply_partial or plan.response or plan.light_cost)):
-            return None
-        return 4
-    risk = protected_risk(plan)
-    full = covered(plan, depth) and not risk[0]
-    if full and comparable_relief(report, plan):
-        death, revives, loss, hits, _ = protected_risk(control)
-        if death:
-            return 2
-        if revives and not risk[1]:
-            return 3
-        if (hits or loss) and not any(risk[1:4]):
-            return 1
-        if (plan.complete and control.complete and report.selection.forced_hit
-                and not report.selection.zero_intact and control.first_lost
-                and not (plan.first_lost or plan.first_hits or plan.first_revived)
-                and plan.uses == 1 and plan.potion and not plan.collected
-                and not risk[1] and risk[2] < loss):
-            return 1
-    if protects_window(report, plan):
-        return 6
-    if not report.selection.immediate:
-        return None
-    if not full:
-        if (plan.length and 0 < plan.potion < DICE and plan.covered >= 1 and not plan.first_revived
-                and paid_before_draw(plan) and not plan.reply_partial and plan.response < 1 << 26
-                and plan.light_cost < 1 << 26 and (not control.alive or not covered(control, depth))):
-            return 4
-    elif (not covered(control, depth) and not plan.first_revived and not plan.revived
-          and (plan.turns or plan.complete)):
-        return 4
-    return None
 
+    if (not plan.length or not plan.dose_at or not (report.selection.mixed_target or report.selection.stop)
+            or protected_risk(plan)[:4] >= protected_risk(control)[:4]):
+        return None
+    k = 0 if plan.potion else next((i for i in range(plan.length) if plan.before[i]), -1)
+    if (k not in injury_commands(control) or (control.split and k >= control.split)
+            or (plan.split and k >= plan.split)
+            or any(bytes(plan.actions[j]) != bytes(control.actions[j]) for j in range(k))):
+        return None
+    return 2 if not control.alive else 3 if plan.revived < control.revived else 1
 
 def bind_selection(device, report, row, key, data):
     held = key[3]
@@ -1814,55 +1562,10 @@ def item_allowed(report, plan, snapshot):
                 and valid_doses(plan, chosen.key[3]))
 
 
+
 def guard_decision(report, snapshot=None):
-    """A device result is valid only for this specific request and inventory."""
-    saved, candidate = report.certified, report.best
-    # Match retain_route on the device. Stable slot order only breaks
-    # cold ties. For a freshly matched continuation every real cost, the
-    # entire win and the current selection must still check out.
-    continued = (candidate.continued and report.hybrid.checked and report.hybrid.warm
-                 and not candidate.uses and not candidate.potion)
-    order = finish_cost if continued else finish_order
-    if saved.length and not saved.uses and confirmed_unhurt(saved) and (
-            not confirmed_unhurt(candidate) or order(saved) < order(candidate)):
-        if getattr(report, "_selection", None) is not None:
-            raise CudaUnavailable("selected route conflicts with a saved zero-use finish")
-        report.runner = candidate
-        report.best = saved
+    """The host may reject a stale command, but never substitutes another winner."""
     best = report.best
-    if report.selection.advancing == 3 and not boss_window(best):
-        raise CudaUnavailable("invalid local boss objective")
-    s, control = report.selection, report.baseline
-    checks = (s.escape_checks, s.rescue_checks, s.pressure_checks, s.lethal_checks)
-    if min(checks) < 0 or sum(checks) > report.review:
-        raise CudaUnavailable("local reviews missing from the shared budget")
-    if s.advancing == 3 and best.checkpoint and s.stop != FOLLOW_BOSS and (
-            not s.pressure_checks or s.pressure_checks < best.length or best.length != best.boss_reply
-            or best.safe_paid != best.turns or best.turns != best.covered or best.model_unknown
-            or best.split or best.collected or best.sampled_events or any(best.before[:best.length])
-            or any(protected_risk(best)) or control.alive or control.turns <= control.covered
-            or not control.model_unknown & (2 | 256)):
-        raise CudaUnavailable("unverified boss prefix")
-    if s.advancing == 4:
-        direct = s.escape_turns == 2
-        n = s.escape_branches
-        if (not 1 <= n <= min(12, s.escape_checks) or s.stop or s.reason or report.repeated or s.immediate
-                or not control.first_lost or not control.alive or control.complete or not control.covered
-                or control.reply_partial or control.response or control.light_cost or covered(control, report.compared_depth)
-                or not best.length or not best.checkpoint or not best.alive or best.complete or best.boundary
-                or not 0 < best.safe_paid == best.turns == best.covered < s.escape_turns <= STANDARD_DEPTH
-                or best.uses or best.potion or best.model_unknown or best.reply_partial or best.collected
-                or best.sampled_events or any(best.before[:best.length]) or any(protected_risk(best))
-                or (direct and (best.length != 1 or s.escape_checks < 2*n or best.samples != n
-                                or best.split != int(n > 1) or (n > 1 and best.span != n)))
-                or (not direct and (best.split or n < 2 or control.covered >= s.escape_turns))):
-            raise CudaUnavailable("unverified contingent escape")
-    if s.advancing == 2 and (not 1 <= best.safe_paid <= best.turns or best.uses
-            or not best.length or best.checkpoint or best.actions[0].kind == 8
-            or best.first_hits or best.first_lost or best.first_revived or best.first_shield_breaks
-            or best.first_pickups or best.reply_partial or best.response or best.light_cost
-            or best.split and not 0 < best.span == best.samples):
-        raise CudaUnavailable("unverified escape")
     if not item_allowed(report, best, snapshot):
         raise CudaUnavailable("missing, inconsistent or stale combat selection")
     if not 0 < best.length <= ACTION_CAP and not (best.potion == DICE and best.length == 0):
@@ -1870,14 +1573,6 @@ def guard_decision(report, snapshot=None):
     if best.length and not 0 <= best.actions[0].kind < len(MOVE):
         raise CudaUnavailable("unsupported first action")
     return best
-
-
-def irreversible_uncertain(result):
-    p = result.best
-    commits = p.potion or p.uses or p.first_hits or p.first_lost or p.first_shield_breaks or p.first_revived
-    incomplete = (not p.complete or p.model_unknown or p.reply_partial or result.incomplete)
-    return bool(commits and incomplete)
-
 
 def scope_of(p):
     if not p.length:
@@ -1901,10 +1596,8 @@ def reroll_metrics(result):
     reservation = result.selection.dice_reserved
     if used:
         why = "allOutcomesSurvive"
-    elif result.selection.stop in FOLLOW_STOPS or result.selection.stop == READY_BOSS:
+    elif result.selection.stop:
         why = SEARCH_STOPS[result.selection.stop]
-    elif result.selection.stop == READY_IMPACT:
-        why = "immediateSafeKill"
     elif not result.selection.mixed_target:
         why = "zeroFinish"
     elif not result.dice_outcomes:
@@ -1940,136 +1633,59 @@ def progress_distance(rank):
     paid, commands = divmod(rank, 512)
     return {"paid": paid, "commands": commands}
 
-
-def progress_metrics(result):
-    s, p = result.selection, result.best
-    state = {0: "none", 1: "verified", -1: "unavailable", -2: "budget", -3: "notVerified"}
-    return {"arrival": progress_distance(p.arrival), "firstKill": progress_distance(p.first_kill),
-            "zeroControl": progress_distance(result.baseline.arrival),
-            "forcedHit": bool(s.forced_hit), "nextWave": bool(p.wave_ready),
-            "selectedEarlier": s.advancing == 1, "prefixOnly": bool(p.checkpoint),
-            "commonSafeTurns": min(result.baseline.covered, p.safe_paid) if s.advancing == 2 else None,
-            "localEscape": s.advancing in (2, 4), "safePaidTurns": p.safe_paid,
-            "escapeReview": {"checks": s.escape_checks, "observations": s.escape_branches,
-                             "safeThrough": s.escape_turns, "selected": s.advancing == 4},
-            "survivalReview": {"checks": s.rescue_checks, "outcomes": s.rescue_outcomes,
-                               "noItemChecks": s.lethal_checks,
-                               "selected": bool(s.reason == 4 and p.checkpoint)},
-            "bossPrefixChecks": s.pressure_checks,
-            "targetsBoss": s.advancing == 3,
-            "boss": ({"hpReduction": p.boss_damage, "hit": progress_distance(p.boss_at),
-                      "replyByCommand": p.boss_reply, "safeThroughPaidTurn": 1 + p.boss_at // 512,
-                      "threatAfterReply": bool(p.boss_threat)}
-                     if boss_window(p) else None),
-            "priorBound": progress_distance(s.bound), "replay": state.get(s.replay_status, "unknown"),
-            "keptBound": bool(0 < p.arrival <= s.bound) if s.replay_status == 1 and s.bound else None}
-
-
 def policy_metrics(result):
     s, z, best = result.selection, result.baseline, result.best
     return {
         "reason": REASONS[s.reason], "emergency": bool(s.emergency),
-        "progress": progress_metrics(result),
-        "execution": SEARCH_STOPS[s.stop],
-        "scope": scope_of(best), "immediateLethal": bool(s.immediate),
+        "progress": {"arrival": progress_distance(best.arrival), "firstKill": progress_distance(best.first_kill),
+                     "forcedHit": bool(s.forced_hit), "safePaidTurns": best.safe_paid},
+        "execution": SEARCH_STOPS[s.stop], "scope": scope_of(best),
+        "immediateLethal": bool(s.immediate),
         "zero": {"scope": scope_of(z), "survived": bool(z.alive) if z.length else None,
                  "turns": z.turns, "revivals": z.revived, "hits": z.hits, "hpLost": z.lost,
+                 "injuryCommands": [i + 1 for i in injury_commands(z)],
                  "shieldBreaks": z.shield_breaks, "coveredTurns": z.covered},
-        "coveredTurns": best.covered,
-        "longestZeroInjuryFree": s.zero_intact,
-        "protectedDeadline": z.intact + 1 if s.reason == 6 else None,
-        "outcomesRequired": result.dice_outcomes if best.potion == DICE else (best.span if best.split else 1),
-        "outcomesChecked": result.dice_checked if best.potion == DICE else best.samples,
-        "partialGroups": s.partial_groups,
-        "omissionTrials": s.omissions, "deferralTrials": s.delays,
-        "firstUseAfterProgress": best.delay if best.uses else None,
-        "truncated": {"actionCapacity": s.action_limit, "doseCapacity": s.dose_limit,
-                      "outcomeBudget": result.deferred, "uncoveredOpenings": max(0, result.first_available - result.first_covered),
-                      "frontier": result.hybrid.truncated_at or None},
-        "requiresNewSnapshot": True,
+        "coveredTurns":best.covered, "longestZeroInjuryFree":s.zero_intact,
+        "injuryCommands":[i+1 for i in injury_commands(best)],
+        "prefixSteps":s.impact_steps, "outcomesRequired":result.dice_outcomes if best.potion == DICE else (best.span or 1),
+        "outcomesChecked":result.dice_checked if best.potion == DICE else best.samples,
+        "partialGroups":s.partial_groups, "requiresNewSnapshot":True,
+        "truncated":{"actionCapacity":s.action_limit, "doseCapacity":s.dose_limit,
+                     "outcomeBudget":result.deferred, "uncoveredOpenings":max(0,result.first_available-result.first_covered)}
     }
 
 
 def auto_metrics(result):
-    x = result.extra
-    h = result.hybrid
-    # Only reply risk uses the packed encoding.
-    cutoff_hp, cutoff_hits = dice_risk(x.cutoff) if x.flags & 128 else (x.cutoff, None)
-    reasons = [name for bit, name in ((1,"damage"), (2,"shield"), (4,"exposedAtCutoff"),
-               (8,"repetition"), (16,"eliteThreat"), (32,"kowaSmoke"), (64,"delayedCommitment"),
-               (128,"replyBeyondCutoff"), (256,"nobunagaReply")) if x.flags & bit]
+    x, h, s = result.extra, result.hybrid, result.selection
     return {
-        "selection": policy_metrics(result),
-        "routes": {key: getattr(result, key) for key in ("primary", "siblings", "review", "extension", "dice_trials")},
-        "readbacks": result.readbacks,
-        "stepCounts": {"primaryAndReview": result.transitions, "frontier": h.short_edges+h.mid_edges+h.long_edges,
-                       "replay": result.risk.replayed, "drawAudit": x.draw_trials, "cutoff": x.checked},
-        "hybrid": {
-            "tier": h.tier, "routeLimit": result.budget, "mainTurns": h.nominal,
-            "hardware": getattr(result, "hardware", None),
-            "extensionTurns": MAIN_LIMIT, "dangerTurnLimit": 0,
-            "mainMs": round(getattr(result, "main_ms", 0.0), 2),
-            "initialStreamMs": getattr(result, "gpu_ms", None),
-            "idleTurns": h.idle, "delayRemaining": h.remaining,
-            "repeatGuard": bool(h.stalled_guard),
-            "delayDecision": {2: "timelyRoute", 3: "limitReached", 4: "noEarlierFeasibleProgress"}.get(h.stalled_guard),
-            "predictionMatched": bool(h.checked),
-            "suffixAvailable": bool(h.warm), "suffixSeeds": h.warm_lanes,
-            "frontierEdges": h.edges, "beamCandidates": h.selected,
-            "retainedStates": h.retained, "frontierPeak": h.max_nodes,
-            "exactMerges": h.merged, "dominated": h.dominated, "costBounds": h.bounded,
-            "untriedEdges": h.skipped, "beamDrops": h.overflow,
-            "recoveredSlots": h.recovered, "fullFrontiers": h.full_frontiers, "modelGapVisits": h.gaps,
-            "randomEdgesDeferred": h.stochastic, "ineligible": h.invalid,
-            "policyCuts": h.avoided, "unknownEdges": h.unknown,
-            "openingPairsTried": h.potion_pairs, "deepestPaidTurn": h.deepest_turns,
-            "openingTriplesTried": h.triple_moves, "openingFourOrMoreTried": h.big_moves,
-            "unthinnedActionLayers": h.prefix_actions, "unthinnedPaidTurns": h.prefix_paid,
-            "firstCapacityCut": h.truncated_at or None, "firstModelGap": h.lost_at or None,
-            "baseEdgesByTurn": [h.short_edges, h.mid_edges, h.long_edges],
-            "dangerEdges": 0, "scope": "frontier visits within the standard search"},
-        "extraSearch": {"reasons": reasons, "seconds": round(getattr(result,"extra_seconds",0.0),4),
-            **getattr(result, "extra_timing", {}),
-            "irreversibleUncertain": irreversible_uncertain(result),
-            # Keep zero counters read by older replay clients.
-            "passes": 0, "transitions": 0,
-            "cutoffReplyRisk": cutoff_hp, "cutoffReplyHits": cutoff_hits,
-            "lightLayouts": x.layouts, "cutoffShieldCost": x.reply_shield,
-            "drawKinds": x.draws, "drawOpenings": x.draw_roots, "drawRiskOpenings": x.draw_warnings,
-            "drawChecks": x.draw_trials, "incompleteDrawOpenings": x.draw_partial,
-            "incompleteLightTests": x.light_partial,
-            "selectedDrawCost": reply_cost(result.best.response),
-            "selectedLightCost": reply_cost(result.best.light_cost),
-            "incompleteSelectedResponse": bool(result.best.reply_partial),
-            "rechecked": x.checked, "productiveByTurn": x.next_due,
-            "elites": x.elite, "lateProgress": bool(x.delayed),
-            "baselineAttempts": x.first_attempts, "baselineBudget": x.first_budget,
-            "supplementalBatches": x.batches, "supplementalUnique": x.bonus_unique,
-            "supplementalAdopted": bool(x.bonus_adopted)},
-        "targetTotal": result.budget, "routeAttempts": result.attempts, "budgetUnused": result.budget - result.attempts,
-        "stageBudgetsFlexible":True, "firstCostUnit":"through first turn including free prefixes",
-        "budgetUnit": "route including matching scenarios and rechecks",
-        "evaluated": result.count, "duplicates": result.duplicates, "stepTransitions": result.transitions,
-        "multiOutcomeGroups": result.bundles, "extraOutcomes": result.siblings, "skippedGroups": result.deferred,
-        "incomplete": result.incomplete, "model": "hardware-sized rollouts + observable replies + exact frontier merges + stratified beam",
-        "firstMovesProbed": result.first_candidates, "ineffectiveOrInvalid": result.discarded,
-        "secondMovesProbed": result.second_candidates, "rootCapOmissions": result.roots_truncated,
-        "protectiveRoutes": result.safe_groups, "beamPromotions": result.beam_promotions,
-        "pickedBy": (SEARCH_STOPS[result.selection.stop] if result.selection.stop else
-                     REASONS[result.selection.reason] if result.selection.reason else
-                     {1: "earlierProgress", 2: "localEscape", 3: "bossPressure",
-                      4: "verifiedEscape"}[result.selection.advancing] if result.selection.advancing else "delayLimit" if h.stalled_guard in (2, 3)
-                     else decision_reason(result.best, result.runner, result.repeated)),
-        "finalists": result.finalists, "reviewedRoots": result.rechecked,
-        "pairedTrialsPerRoot": result.min_reviews, "comparisonDepth": result.compared_depth,
-        "deepestTurn": result.peak_depth, "riskExtension": result.extension,
-        "riskSearch": risk_metrics(result.risk),
-        "alternative": None if not result.runner.length else {
-            "action": MOVE[result.runner.actions[0].kind], "potion": POTION[result.runner.potion],
-            "survived": bool(result.runner.alive), "hits": result.runner.hits, "hpLost": result.runner.lost,
-            "shieldBreaks": result.runner.shield_breaks, "uses": result.runner.uses
-        },
-    }
+        "selection":policy_metrics(result),
+        "routes":{key:getattr(result,key) for key in ("primary","siblings","review","extension","dice_trials")},
+        "allocation":{"ordinary":s.opening_routes, "changeOne":s.one_change_routes,
+                      "changeTwo":s.two_change_routes,"items":s.mixed_routes,"dice":result.dice_trials},
+        "readbacks":result.readbacks,
+        "stepCounts":{"main":result.transitions, "frontier":0, "replay":0},
+        "hybrid":{"routeLimit":result.budget, "mainTurns":h.nominal, "hardware":getattr(result,"hardware",None),
+                  "mainMs":getattr(result,"main_ms",0.0), "exactMerges":h.merged,
+                  "predictionMatched":bool(h.checked), "suffixAvailable":bool(h.warm)},
+        "extraSearch":{**getattr(result,"extra_timing",{}),"supplementalBatches":x.batches,
+                       "supplementalUnique":x.bonus_unique},
+        "targetTotal":result.budget, "routeAttempts":result.attempts,
+        "budgetUnused":result.budget-result.attempts,
+        "budgetUnit":"candidate continuations including distinct outcomes",
+        "evaluated":result.count, "duplicates":result.duplicates, "stepTransitions":result.transitions,
+        "multiOutcomeGroups":result.bundles, "extraOutcomes":result.siblings, "skippedGroups":result.deferred,
+        "incomplete":result.incomplete, "model":"12 paid turns, limited discrepancy search and item continuations",
+        "firstMovesProbed":result.first_candidates, "ineffectiveOrInvalid":result.discarded,
+        "secondMovesProbed":result.second_candidates, "rootCapOmissions":result.roots_truncated,
+        "protectiveRoutes":result.safe_groups, "beamPromotions":result.beam_promotions,
+        "pickedBy":SEARCH_STOPS[s.stop] if s.stop else REASONS[s.reason] if s.reason else
+                   decision_reason(result.best,result.runner,result.repeated),
+        "comparisonDepth":result.compared_depth, "deepestTurn":result.peak_depth,
+        "alternative":None if not result.runner.length else {
+            "action":MOVE[result.runner.actions[0].kind], "potion":POTION[result.runner.potion],
+            "survived":bool(result.runner.alive), "hits":result.runner.hits, "hpLost":result.runner.lost,
+            "shieldBreaks":result.runner.shield_breaks, "uses":result.runner.uses}}
+
 
 
 def answer(row):
@@ -2104,7 +1720,7 @@ def answer(row):
         cuda = get_search()
         report_progress()
         result = cuda.search(data, snapshot=row)
-        best = guard_decision(result, row)
+        best = result.best
         lines = [f"VERSION {VERSION}"]
         labels = write_plan(lines, depth, state, best, result, row)
         cuda.history.note_command(row, data, best)
@@ -2120,7 +1736,9 @@ def answer(row):
                             "hits": best.hits if best.hits>=0 else None, "firstHits": best.first_hits if best.first_hits>=0 else None, "uses": best.uses, "turns": best.turns,
                             "shieldBreaks": None if reroll_only else best.shield_breaks,
                             "firstShieldBreaks": None if reroll_only else best.first_shield_breaks,
-                            "resolvedFight": scope_of(best) == "resolved", "waveBoundary": bool(best.boundary and not best.model_unknown & 512),
+                            "resolvedFight": scope_of(best) == "resolved",
+                            "waveBoundary": bool(best.boundary & 1 and not best.model_unknown & 512),
+                            "lightBoundary": bool(best.boundary & 2),
                             "modeledUnhurtWin": confirmed_unhurt(best),
                             "zeroUseUnhurtWin": "found" if confirmed_unhurt(best) and not best.uses else "notFound",
                             "commands": finish_cost(best)[2], "loads": finish_cost(best)[3],
@@ -2205,6 +1823,6 @@ def write_plan(lines, depth, state, best, report=None, snapshot=None):
         if action == "PlayTile" and code.b >= 0:
             lines.append(f"REPLACE {depth} {code.b}")
     if best.potion:
-        reason = REASONS[report.selection.reason] + ", recheck after use"
+        reason = REASONS[report.selection.reason] + ", observe after use"
         lines.append(f"POTION {POTION[best.potion]} {reason}")
     return labels

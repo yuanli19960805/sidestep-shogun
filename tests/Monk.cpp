@@ -4,8 +4,6 @@
 
 
 static Request request;
-static Work work;
-static Output out;
 
 static Input corner(int hp) {
     Input p={}; p.free_flip=1;
@@ -35,34 +33,17 @@ static int chain(int hp) {
     step(p,b,{WAIT,-1,-1,-1},hit);
     CHECK(!b.units[0].hp && hit.hits==1);
     b=p.board;
-    Plan line={}; line.first_progress=MAIN_LIMIT+1;
+    Plan line={}; line.first_progress=13;
     for (int i=0;i<2*hp;++i) {
         CHECK(can_open_flip(p,b));
-        RiskMoves pick={1,0,0,-1,{}};
-        rescue_options(p,b,line,pick);
-        CHECK(!pick.selected && same_move(pick.move,flip));
-        if (i==2*MAIN_LIMIT-1) {
-            // Feed the actual last edge into the main frontier. A long
-            // continuation may be useful without claiming a completed win.
-            RiskWork& s=work.rescue;
-            s.n=s.total=s.ends[0]=2; s.width=1; s.target=MAIN_LIMIT;
-            Lane& parent=work.lanes[0][0]; parent.board=b; parent.plan=line;
-            out.best={}; out.best.length=out.best.alive=out.best.hits=out.best.lost=1;
-            out.best.complete=1; s.base=out.best;
-            threadIdx.x=1; risk_expand(&request,nullptr,&work,&out,i); threadIdx.x=0;
-            const Plan& result=work.rows[1];
-            CHECK(result.length==2*MAIN_LIMIT && !result.turns && unhurt(result));
-            CHECK(!result.complete && !result.clear && result.boundary && result.model_unknown==512);
-            CHECK(!solved_unhurt(result) && finish_backed(result));
-            out.compared_depth=MAIN_LIMIT;
-            offer(out,out.best); offer(out,result); select_policy(out);
-            CHECK(!out.best.lost && out.best.actions[0].kind==FLIP);
-            return 0;
-        }
+        CHECK(!i || next_rotation(p,b,FLIP)==MAY_FLIP);
+        FindMove pick={flip,false};
+        legal(p,b,pick,MAY_FLIP);
+        CHECK(pick.found);
         Events ev={};
         int equips=move_equips(b,flip);
         CHECK(!equips);
-        step(p,b,flip,ev); record_move(line,b,flip,ev,MAIN_LIMIT,true,equips);
+        step(p,b,flip,ev); record_move(line,b,flip,ev,12,true,equips);
         CHECK(!line.turns && !line.hits && !line.lost && b.free_flip_used);
         CHECK(b.units[0].curse==(i!=0));
         if (!i) {
@@ -76,15 +57,14 @@ static int chain(int hp) {
     return 0;
 }
 int main() {
-    if (chain(1) || chain(3) || chain(MAIN_LIMIT+1)) return 1;
+    if (chain(1) || chain(3) || chain(ACTIONS/2)) return 1;
     Input p=corner(1);
     p.board.free_flip_used=1; p.board.units[1].cell=3;
-    CHECK(!kick_in_reach(p,p.board) && !can_open_flip(p,p.board));
+    CHECK(!kick_in_reach(p,p.board) && next_rotation(p,p.board,FLIP)==FIXED_FACING);
     p=corner(1); p.board.special=SWAP;
     CHECK(!kick_in_reach(p,p.board));
-    p=corner(ACTIONS); CHECK(!kicks_finish(p,p.board));
-    p=corner(1); p.board.unknown=4; CHECK(!kicks_finish(p,p.board));
-    p=corner(1); p.board.chance_count=1; CHECK(!kicks_finish(p,p.board));
+    p=corner(1); p.board.units[0].ice=1; CHECK(!can_open_flip(p,p.board));
+    p=corner(1); p.board.units[0].stun=1; CHECK(!can_open_flip(p,p.board));
     printf("Monk tests passed\n");
     return 0;
 }

@@ -63,7 +63,7 @@ struct Exact {
             if (!turns && b.consumptions<3) ++without_three;
             search(t,turns+1);
         };
-        legal(b,visit,true);
+        legal(p,b,visit,true);
     }
 };
 static int test(bool swap) {
@@ -80,33 +80,21 @@ static int test(bool swap) {
         missing.search(b,0);
         CHECK(!missing.unsupported && !missing.wins && !missing.without_three);
     }
-    // Exercise the production opening table and decoder, with a single
-    // virtual worker traversing all indices, including those above 127.
-    work.allow_items=1; work.firsts=1; out.best.length=1;
-    risk_begin(&request,nullptr,&work,&out);
-    RiskWork& s=work.rescue;
-    int winning=0;
-    for (int k=1;k<OPEN_SETS;++k) {
-        int n=s.opening_ends[k]-s.opening_ends[k-1];
-        unsigned doses=s.opening_masks[k];
-        if (!n || !(doses>>10)) continue;
-        for (int j=0;j<n;++j) {
-            RiskEdge job={int(doses&15)*MAX_FIRST,int(doses>>5),{}};
-            CHECK(pair_moves(p,doses&15,job.extra,j,job.move)==n);
-            if (job.move.kind!=FIRE || job.move.a!=0) continue;
-            Board b; Plan r;
-            rescue_load(p,work,0,job,b,r);
-            CHECK(!b.invalid && b.consumptions==3 && !b.bag_count);
-            CHECK(r.potion==int(doses&15) && r.before[0]==doses>>5);
-            Exact line={p};
-            Events ev={}; step(p,b,job.move,ev);
-            CHECK(!b.invalid && !ev.lost && !ev.hits && ev.shield_breaks==1);
-            line.search(b,1);
-            CHECK(!line.unsupported && line.wins==2);
-            ++winning;
-        }
+    // Reach the same reduced inventory by different orderings. The
+    // damage point and the elapsed turns belong to the original root.
+    for (int i=1;i<DICE;++i) for(int j=1;j<DICE;++j) for(int k=1;k<DICE;++k) {
+        if(i==j || i==k || j==k || !p.board.stock[i] || !p.board.stock[j] || !p.board.stock[k]) continue;
+        Prefix s={}; s.board=p.board; s.plan.alive=1;
+        CHECK(use_at(p,s,i) && use_at(p,s,j) && use_at(p,s,k));
+        CHECK(s.plan.uses==3 && s.plan.potion==i && s.plan.before[0]==unsigned(j+(k<<5)));
+        CHECK(!s.plan.length && !s.plan.turns && s.plan.dose_at==1);
+        CHECK(!s.board.bag_count && !use_at(p,s,i));
+        Board next=s.board; Events ev={};
+        step(p,next,{FIRE,0,-1,-1},ev);
+        CHECK(!next.invalid && !ev.lost && !ev.hits && ev.shield_breaks==1);
+        Exact line={p}; line.search(next,1);
+        CHECK(!line.unsupported && line.wins==2);
     }
-    CHECK(winning==6);
     return 0;
 }
 static int big_bags() {
@@ -114,64 +102,24 @@ static int big_bags() {
     Board& b=p.board;
     b.bag_slots=b.bag_count=6;
     for (int i=1;i<=6;++i) { b.stock[i]=1; b.potions|=1<<i; }
-    int seen[128]={},count=0;
-    for (int k=TRIPLES;k<OPEN_SETS;++k) {
-        unsigned prefix=inventory_prefix(b,k);
-        if (!prefix) continue;
-        int first=prefix&31,mask=0;
-        for (unsigned d=prefix;d;d>>=5) {
-            unsigned item=d&31;
-            CHECK(item>=1 && item<=6 && !(mask&(1<<item)));
-            mask|=1<<item;
-        }
-        CHECK(__popc(mask)>=4 && !(seen[mask]&(1<<first)));
-        seen[mask]|=1<<first;
-        ++count;
-    }
-    CHECK(count==96); // 15 subsets of four, six of five, one of six.
-    for (int mask=0;mask<128;mask+=2)
-        if (__popc(mask)>=4) CHECK(seen[mask]==mask);
-
-    // Below the root a threatened position must be able to spend all six,
-    // and those doses must survive serialization in a single before[] slot.
-    Plan plan={}; plan.length=plan.turns=1; plan.actions[0]={WAIT,-1,-1,-1};
-    RiskMoves options={-1,0,0,-1,{}};
-    rescue_options(p,b,plan,options);
-    int found=0,three=0;
-    for (int j=0;j<options.count;++j) {
-        RiskMoves v={j,0,0,-1,{}};
-        rescue_options(p,b,plan,v);
-        CHECK(v.selected>=0);
-        if (v.move.kind!=FIRE || v.move.a!=0) continue;
-        three+=v.selected==(COOL|(MASS_CURSE<<5)|(SHIELD<<10));
-        if (!(v.selected>>25)) continue;
-        Board after=b; Plan line=plan;
-        CHECK(take_sequence(p,after,line,v.selected));
-        CHECK(!after.bag_count && after.consumptions==6 && line.before[1]==unsigned(v.selected));
-        CHECK(after.units[0].shield && after.units[0].hp==4 && after.units[1].facing==-1);
-        ++found;
-    }
-    CHECK(found==1 && three==1);
-    // A pair of identical healing items offers one possible first type.
-    // The D6 cannot be folded into an unobserved multi-dose sequence.
+    Plan plan={}; plan.length=plan.turns=1;
+    unsigned doses=0;
+    for (int i=1;i<=6;++i) doses|=unsigned(i)<<(5*(i-1));
+    Board after=b;
+    CHECK(take_sequence(p,after,plan,doses));
+    CHECK(!after.bag_count && after.consumptions==6 && plan.before[1]==doses);
+    CHECK(!take_item(p,after,plan,SHIELD));
     p=ambush(true);
-    b.bag_slots=b.bag_count=6; b.units[0].maximum=8;
-    b.stock[HEAL]=2; b.stock[DICE]=1; b.potions|=(1<<HEAL)|(1<<DICE);
-    int firsts=0;
-    for (int k=TRIPLES;k<OPEN_SETS;++k) {
-        unsigned prefix=inventory_prefix(b,k);
-        for (unsigned d=prefix;d;d>>=5) CHECK((d&31)!=DICE);
-        if (!(prefix>>20)) continue;
-        CHECK(!(firsts&(1<<(prefix&31))));
-        firsts|=1<<(prefix&31);
-        Board after=b; Plan line=plan;
-        CHECK(take_sequence(p,after,line,prefix));
-        CHECK(after.units[0].hp==7 && after.bag_count==1 && after.stock[DICE]==1);
-    }
-    CHECK(firsts==(b.potions&~(1<<DICE)));
+    p.board.stock[HEAL]=2; p.board.stock[DICE]=1;
+    p.board.bag_slots=p.board.bag_count=6; p.board.units[0].maximum=8;
+    p.board.potions|=(1<<HEAL)|(1<<DICE);
+    Prefix state={}; state.board=p.board;
+    CHECK(!use_at(p,state,DICE));
+    CHECK(use_at(p,state,HEAL) && use_at(p,state,HEAL));
+    CHECK(!use_at(p,state,HEAL) && state.board.bag_count==4);
+    CHECK(state.plan.uses==2 && state.plan.potion==HEAL && state.plan.before[0]==HEAL);
     return 0;
 }
-
 static int conserve() {
     // A quicker win can save a shield and replace a spent item in a full bag.
     Plan slow={};
@@ -182,16 +130,16 @@ static int conserve() {
     fast.potion=COOL; fast.trade=fast.collected=fast.stock_gain=1;
     CHECK(clean_win(slow) && clean_win(fast));
     CHECK(compare_plan(slow,fast)>0 && compare_plan(fast,slow)<0);
-    CHECK(rescue_better(slow,fast) && !rescue_better(fast,slow));
+    CHECK(!injury_branch(slow,fast));
     static Output pick;
     pick.compared_depth=12;
     offer(pick,fast); offer(pick,slow); select_policy(pick);
     CHECK(pick.best.length==4 && !pick.best.uses && pick.best.shield_breaks==1);
 
-    // An incomplete reveal cannot lock in the zero-item route.
+    // An incomplete reveal cannot certify a win. It does not authorize spending.
     slow.split=slow.samples=1; slow.span=2;
     out.certified={}; offer(out,slow);
-    CHECK(!out.certified.length && compare_plan(fast,slow)>0);
+    CHECK(!out.certified.length && compare_plan(fast,slow)<0);
     slow.samples=2;
     offer(out,slow); offer(out,fast);
     out.best=fast; select_policy(out);
