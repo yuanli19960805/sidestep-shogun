@@ -1,25 +1,7 @@
 // CPU only. Use the solver directory from the assembled source tree.
 // clang++ -std=c++14 -I solver tests/ThreePotions.cpp -o threepotions_test
-#define __device__
-#define __global__
-#define __noinline__
-#define __shared__ static
-#define __syncthreads()
-#define __popc __builtin_popcount
-#define __ffs __builtin_ffs
-#define __expf __builtin_expf
-#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
-static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
-struct Dim { int x; };
-static Dim blockIdx={0},threadIdx={0},blockDim={1};
-template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
-template<class T> static void atomicMin(T* p,T n) { if (*p>n) *p=n; }
-template<class T> static void atomicMax(T* p,T n) { if (*p<n) *p=n; }
-template<class T> static T atomicExch(T* p,T n) { T old=*p; *p=n; return old; }
-#include "cuda_search.cu"
+#include "Device.hpp"
 
-extern "C" int printf(const char*,...);
-#define CHECK(test) do { if (!(test)) { printf("ThreePotions.cpp line %d failed: %s\n",__LINE__,#test); return 1; } } while (0)
 
 static Request request;
 static Work work;
@@ -100,7 +82,7 @@ static int test(bool swap) {
     }
     // Exercise the production opening table and decoder, with a single
     // virtual worker traversing all indices, including those above 127.
-    work.firsts=1; out.best.length=1;
+    work.allow_items=1; work.firsts=1; out.best.length=1;
     risk_begin(&request,nullptr,&work,&out);
     RiskWork& s=work.rescue;
     int winning=0;
@@ -199,23 +181,25 @@ static int conserve() {
     fast.shield_breaks=0; fast.turns=fast.length=fast.uses=1;
     fast.potion=COOL; fast.trade=fast.collected=fast.stock_gain=1;
     CHECK(clean_win(slow) && clean_win(fast));
-    CHECK(compare_plan(slow,fast,false)>0 && compare_plan(fast,slow,true)<0);
-    CHECK(rescue_better(slow,fast,0) && !rescue_better(fast,slow,1));
-    CHECK(scout_better(slow,fast,1) && !scout_better(fast,slow,1));
-    CHECK(should_replace(work,out.extra,slow,fast) && !should_replace(work,out.extra,fast,slow));
-    CHECK(supplemental_better(slow,fast,out) && !supplemental_better(fast,slow,out));
+    CHECK(compare_plan(slow,fast)>0 && compare_plan(fast,slow)<0);
+    CHECK(rescue_better(slow,fast) && !rescue_better(fast,slow));
+    static Output pick;
+    pick.compared_depth=12;
+    offer(pick,fast); offer(pick,slow); select_policy(pick);
+    CHECK(pick.best.length==4 && !pick.best.uses && pick.best.shield_breaks==1);
 
     // An incomplete reveal cannot lock in the zero-item route.
     slow.split=slow.samples=1; slow.span=2;
-    out.certified={}; retain_win(out,slow);
-    CHECK(!out.certified.length && compare_plan(fast,slow,false)>0);
+    out.certified={}; offer(out,slow);
+    CHECK(!out.certified.length && compare_plan(fast,slow)>0);
     slow.samples=2;
-    retain_win(out,slow); retain_win(out,fast);
-    out.best=fast; guard_win(out);
+    offer(out,slow); offer(out,fast);
+    out.best=fast; select_policy(out);
     CHECK(clean_win(out.best) && !out.best.uses && out.best.shield_breaks==1);
     out.best=fast; out.best.lost=out.best.hits=1;
     out.dice_checked=out.dice_outcomes=2;
     out.dice_baseline=DEATH_RISK; out.dice_worst=0;
+    select_policy(out);
     choose_dice(&out);
     CHECK(clean_win(out.best) && !out.best.uses && !out.best.potion && out.best.turns==4);
     return 0;

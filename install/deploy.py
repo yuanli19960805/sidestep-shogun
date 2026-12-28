@@ -14,8 +14,10 @@ META = "BepInEx/sidestep"
 RECEIPT = META + "/install.json"
 PLUGIN_FILES = {"BepInEx/plugins/" + f for f in PLUGINS}
 SOLVER_FILES = {name.split("/", 1)[1] for name in BRIDGE | LOCAL_SOURCES if name.startswith("solver/")}
+# Accept retired files only in a prior receipt. Upgrades still verify each hash.
+RETIRED = {RUNTIME + "/solver/" + f for f in ("evaluator.py", "draw_oracle.py")}
 ID = "sidestep-shogun/1"  # Receipt schema, kept stable for upgrades from 1.0.0.
-RELEASE = "10.1.1"
+RELEASE = "10.1.2"
 KERNEL_CACHE = re.compile(re.escape(RUNTIME) + r"/solver/cuda_search_sm[0-9]+-[0-9a-f]{12}\.cubin")
 
 
@@ -74,7 +76,7 @@ def receipt(game):
     files = data["files"]
     names = set()
     for name, record in files.items():
-        if not allowed(name) or name.lower() in names:
+        if (not allowed(name) and name not in RETIRED) or name.lower() in names:
             raise ValueError("安裝記錄包含不支援的檔案")
         names.add(name.lower())
         if not re.fullmatch("[0-9a-f]{64}", record["hash"]):
@@ -207,7 +209,7 @@ def install(game, stage, replace_legacy=False):
     record = json.dumps({"id": ID, "release": RELEASE, "files": files}, indent=2, sort_keys=True).encode()
     actions.append((RECEIPT, digest(confined(game, RECEIPT)), record, sha256(record).hexdigest()))
     commit(game, actions)
-    print("已完成檔案驗證，啟動遊戲後按 F9 即可。")
+    print("已完成檔案驗證。F9 戰鬥代打，F11 全場代打。再按一次可停止。")
 
 
 def remove(game):

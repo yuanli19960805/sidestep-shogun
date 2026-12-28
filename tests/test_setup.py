@@ -104,6 +104,18 @@ class PairedReplay(unittest.TestCase):
         stream = [json.dumps(x).encode() for x in data] + [b'{"type":']
         self.assertEqual(replay.snapshots(stream, 8), [actual])
 
+    def test_paired_item_outcomes(self):
+        death = [1, 0, 1, 1, 0, 0, 2, 0, 2]
+        slower = [1, 0, 1, 1, 3, 1, 9, 1, 5]
+        wound = [0, 0, 1, 2, 0, 0, 2, 1, 2]
+        saved = [0, 0, 1, 1, 1, 0, 3, 1, 2]
+        clean = [0, 0, 0, 0, 1, 0, 3, 1, 2]
+        self.assertEqual(replay.compare_fights(death, slower), "worse")
+        self.assertEqual(replay.compare_fights(death, saved), "better")
+        self.assertEqual(replay.compare_fights(wound, saved), "worse")
+        self.assertEqual(replay.compare_fights(wound, clean), "better")
+        self.assertEqual(replay.compare_fights(death, None), "unresolved")
+
     def test_paired_damage_and_shield_ranking(self):
         move = dict(dose=None, action=[0, -1, -1, -1])
         other = dict(dose=None, action=[1, -1, -1, -1])
@@ -115,13 +127,28 @@ class PairedReplay(unittest.TestCase):
         safe = [0, 0, 0, 0, 0]
         with mock.patch.object(replay, "consequence", side_effect=[lost, block, safe, block, None, safe]):
             self.assertEqual(replay.adjudicate(None, cases),
-                             ["better", "worse", "same", "reviewPotion", "unavailable", "unresolved"])
+                             ["better", "worse", "same", "unresolved", "unavailable", "unresolved"])
         # Within surviving outcomes, minimize hits before gross health loss.
         with mock.patch.object(replay, "consequence", side_effect=[[0, 0, 2, 2, 0], [0, 0, 1, 3, 0]]):
             self.assertEqual(replay.adjudicate(None, cases[:1]), ["better"])
 
 
 class Package(unittest.TestCase):
+    def test_only_combat_and_full_run_keys(self):
+        for cs in (REPO / "mod").glob("*.cs"):
+            self.assertNotRegex(cs.read_text(encoding="utf-8"), r"\bKey\.F(?!(?:9|11)\b)\d+\b")
+        controls = (REPO / "mod/ContinuousPlay.cs").read_text(encoding="utf-8")
+        self.assertIn("Key.F9", controls)
+        self.assertIn("Key.F11", controls)
+        self.assertIn('if (runPress && fullRun) return PauseAutomation("F11");', controls)
+        self.assertIn('if (combatPress && autoplay) return PauseAutomation("F9");', controls)
+        run = (REPO / "mod/FullRun.cs").read_text(encoding="utf-8")
+        self.assertIn("runSaveData.hasRunInProgress", run)
+        for blocked in ("Application.Quit", "captureDeltaTime", "lastSelectedDay =", "DeleteStored", "LabPrepare"):
+            self.assertNotIn(blocked, run)
+        self.assertIn('"start-cuda.request"', controls)
+        self.assertNotIn('"start.request"', controls)
+
     def test_patch_only_bridge(self):
         lock = json.loads((REPO / "bridge/upstream.json").read_bytes())
         self.assertEqual(set(lock["files"]), BRIDGE)
@@ -138,27 +165,34 @@ class Package(unittest.TestCase):
                    for file in (REPO / folder).iterdir() if file.suffix in (".cs", ".cu", ".py")}
         self.assertEqual(sources, LOCAL_SOURCES)
         self.assertTrue(BRIDGE.isdisjoint(LOCAL_SOURCES))
-        self.assertIn("solver/evaluator.py", BRIDGE)
+        self.assertNotIn("solver/evaluator.py", BRIDGE)
         self.assertEqual(deploy.SOLVER_FILES, {Path(s).name for s in sources | BRIDGE if s.startswith("solver/")})
 
     def test_single_unit_probe(self):
         self.assertEqual(probe.CUDA_VERSION, "CUDA " + deploy.RELEASE)
         self.assertEqual(probe.basic()["autoDepth"], 12)
-        proof = dict(status="proven", verifiedExemplar=True, hitBound=0, worstPaid=1, rootMoves=4)
-        stats = dict(hybrid={"enabled": True}, routeAttempts=317, targetTotal=800, mirror=proof)
+        plan = dict(zeroUseUnhurtWin="found", modeledUnhurtWin=True, uses=0, potion=None,
+                    hpLost=0, hits=0, turns=1)
+        ledger = dict(primary=300, siblings=5, review=12, extension=0, dice_trials=0)
+        stats = dict(hybrid={"hardware": {"maxUnits": 1}}, routeAttempts=317, targetTotal=800,
+                     routes=ledger, selection={"reason": "save"})
         meta = dict(evaluatorVersion=probe.CUDA_VERSION, backend="cuda", kernel="test",
-                    searchDepth=12, depths={"12": [{}]}, runtime={"profile": "vanilla"}, forecasts=stats)
+                    searchDepth=12, depths={"12": [plan]}, runtime={"profile": "vanilla"}, forecasts=stats)
 
         def validate(fields, depth=12):
             text = f"VERSION {probe.CUDA_VERSION}\nBEST {depth} Attack -1 0 Attack\nANALYSIS " + json.dumps(fields)
             return probe.validate(text, "test", 800)
 
         self.assertEqual(validate(meta), meta)
-        for bad in (None, {}, dict(stop="deviceMemory"), dict(proof, verifiedExemplar=False),
-                    dict(proof, status="unknown"), dict(proof, hitBound=1),
-                    dict(proof, worstPaid=2), dict(proof, rootMoves=0)):
-            with self.subTest(mirror=bad), self.assertRaises(RuntimeError):
-                validate(dict(meta, forecasts=dict(stats, mirror=bad)))
+        for bad in (None, {}, dict(ledger, siblings=6), dict(ledger, extension=-1, review=13)):
+            with self.subTest(routes=bad), self.assertRaises(RuntimeError):
+                validate(dict(meta, forecasts=dict(stats, routes=bad)))
+        for change in (dict(uses=1), dict(potion="CoolUp"), dict(turns=2), dict(hits=1),
+                       dict(modeledUnhurtWin=False), dict(zeroUseUnhurtWin="notFound")):
+            with self.subTest(plan=change), self.assertRaises(RuntimeError):
+                validate(dict(meta, depths={"12": [dict(plan, **change)]}))
+        with self.assertRaises(RuntimeError):
+            validate(dict(meta, forecasts=dict(stats, selection=dict(reason="preventDeath"))))
         for updates in (dict(targetTotal=799), dict(targetTotal=2400), dict(routeAttempts=801), dict(routeAttempts=0), dict(hybrid=None)):
             with self.subTest(updates=updates), self.assertRaises(RuntimeError):
                 validate(dict(meta, forecasts=dict(stats, **updates)))
@@ -319,6 +353,26 @@ class Fixture(unittest.TestCase):
         deploy.remove(self.game)
         self.assertEqual(capture(self.game), before)
 
+    def test_retired_helpers_verified_before_upgrade(self):
+        deploy.install(self.game, self.stage)
+        receipt = self.game / deploy.RECEIPT
+        old = json.loads(receipt.read_bytes())
+        for name in deploy.RETIRED:
+            self.assertFalse(deploy.allowed(name))
+            path = put(self.game, name, b"prior")
+            old["files"][name] = dict(hash=file_hash(path), before=None)
+        receipt.write_text(json.dumps(old), encoding="utf-8")
+        path.write_bytes(b"modified")
+        before = capture(self.game)
+        with self.assertRaises(RuntimeError):
+            deploy.install(self.game, self.stage)
+        self.assertEqual(capture(self.game), before)
+        path.write_bytes(b"prior")
+        deploy.install(self.game, self.stage)
+        for name in deploy.RETIRED:
+            self.assertFalse((self.game / name).exists())
+            self.assertNotIn(name, deploy.receipt(self.game))
+
     def test_upgrade_v9_receipt(self):
         self.check_upgrade_from("9.0.0")
 
@@ -330,6 +384,9 @@ class Fixture(unittest.TestCase):
 
     def test_upgrade_v101_receipt(self):
         self.check_upgrade_from("10.1.0")
+
+    def test_upgrade_v1011_receipt(self):
+        self.check_upgrade_from("10.1.1")
 
     def test_reuse_matching_runtime_kernel_only_on_reinstall(self):
         image = RUNTIME + "/solver/cuda_search_sm80-222222222222.cubin"
@@ -527,14 +584,6 @@ class Fixture(unittest.TestCase):
         for corrupt in (b"x", b"\0" * 4, b"\xff" * 4, struct.pack("<I", 512) + b"short"):
             with self.assertRaises(ValueError):
                 sidestep_worker.exchange(Fragmented(corrupt), io.BytesIO(), str)
-
-    def test_no_second_hotkey(self):
-        for cs in (REPO / "mod").glob("*.cs"):
-            self.assertNotRegex(cs.read_text(encoding="utf-8"), r"\bKey\.F(?!9\b)\d+\b")
-        controls = (REPO / "mod/ContinuousPlay.cs").read_text(encoding="utf-8")
-        self.assertIn("Key.F9", controls)
-        self.assertIn('"start-cuda.request"', controls)
-        self.assertNotIn('"start.request"', controls)
 
 
 if __name__ == "__main__":

@@ -1,48 +1,6 @@
 // CPU only. Use the solver directory from the assembled source tree.
 // clang++ -std=c++14 -I solver tests/Frontier.cpp -o frontier_test
-#define __device__
-#define __global__
-#define __noinline__
-#define __shared__ static
-#define __syncthreads()
-#define __popc __builtin_popcount
-#define __ffs __builtin_ffs
-#define __expf __builtin_expf
-#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
-static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
-struct Dim { int x; };
-static Dim blockIdx={0},threadIdx={0},blockDim={1};
-template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
-template<class T> static void atomicMin(T* p,T n) { if (*p>n) *p=n; }
-template<class T> static void atomicMax(T* p,T n) { if (*p<n) *p=n; }
-template<class T> static T atomicExch(T* p,T n) { T old=*p; *p=n; return old; }
-#include "cuda_search.cu"
-
-extern "C" int printf(const char*,...);
-#define CHECK(test) do { if (!(test)) { printf("Frontier.cpp line %d failed: %s\n",__LINE__,#test); return 1; } } while (0)
-
-static Request request;
-static Work work;
-static Output out;
-
-static Input duel() {
-    Input p={};
-    for (int i=0;i<96;++i) p.kinds[i]=i;
-    p.standard[U_KATANA]=1;
-    Attack& a=p.defs[1];
-    a.kind=DIRECT; a.target=-1;
-    a.value=a.first=a.direction=a.count=a.offsets[0]=1;
-    Board& b=p.board;
-    b.count=b.cells=2; b.wave=999; b.lights=-1; b.special=NO_SPECIAL; b.two_way=-1;
-    Unit& hero=b.units[0];
-    hero.kind=HERO; hero.hp=hero.maximum=hero.facing=1;
-    Unit& foe=b.units[1];
-    foe.kind=ASHIGARU; foe.hp=foe.maximum=foe.cell=1;
-    foe.facing=-1; foe.flags=QUICK|FREEZABLE; foe.next=foe.last=-1;
-    b.tiles_count=1; b.tiles[0]={{1,1,-1,PLAIN},0,4,1,1};
-    p.mindfulness=1;
-    return p;
-}
+#include "Duel.hpp"
 
 static int guards() {
     Lane a={}; a.board=duel().board;
@@ -135,7 +93,7 @@ static int explore(const Input& p,int horizon,int mode,Search& result) {
                     close_plan(r,b,horizon);
                     CHECK(r.length);
                     result.clean+=solved_unhurt(r);
-                    if (!result.best.length || compare_plan(r,result.best,false)>0) result.best=r;
+                    if (!result.best.length || compare_plan(r,result.best)>0) result.best=r;
                 } else {
                     CHECK(next<s.width);
                     Lane& lane=to[next++];
@@ -211,25 +169,14 @@ static int searches() {
         CHECK(!explore(p,4,0,raw));
         CHECK(!explore(p,4,1,forward));
         CHECK(!explore(p,4,2,reverse));
-        CHECK(!compare_plan(raw.best,forward.best,false));
-        CHECK(!compare_plan(raw.best,reverse.best,false));
+        CHECK(!compare_plan(raw.best,forward.best));
+        CHECK(!compare_plan(raw.best,reverse.best));
         CHECK(forward.merged==reverse.merged && forward.examined==reverse.examined);
         merged+=forward.merged; full+=raw.examined; reduced+=forward.examined;
     }
     CHECK(merged>0 && full>reduced);
     printf("16 cases: %d edges exhaustive, %d after merging, %d merged nodes\n",full,reduced,merged);
     return 0;
-}
-static Plan candidate(int root,int progress) {
-    Plan p={};
-    p.root=root; p.alive=1; p.horizon=p.length=p.turns=MAIN_LIMIT;
-    p.progress=progress>0; p.first_progress=progress?progress:MAIN_LIMIT+1;
-    return p;
-}
-static void window(int idle,int progress) {
-    out.hybrid={};
-    out.hybrid.idle=idle; out.hybrid.remaining=hi(0,DEPTH-idle);
-    out.best=candidate(0,progress); out.count=0;
 }
 static int deadlines() {
     CHECK(DEPTH==24);
@@ -265,16 +212,15 @@ static int deadlines() {
     window(22,0); out.count=1; out.plans[0]=candidate(1,2);
     respect_window(out);
     CHECK(out.best.root==1 && out.hybrid.stalled_guard==2);
-    // A later scout cannot erase the deadline at equal cost, but avoiding
+    // A later route cannot erase the deadline at equal cost, but avoiding
     // a hit has priority over an earlier opening.
     work.stalled=DEPTH; work.due=1;
-    ExtraReport x={}; x.flags=X_REPEAT;
     Plan prompt=candidate(1,1), slow=candidate(2,3);
-    CHECK(!should_replace(work,x,slow,prompt));
+    CHECK(!control_better(slow,prompt,12));
     prompt.hits=prompt.lost=1;
-    CHECK(should_replace(work,x,slow,prompt));
+    CHECK(control_better(slow,prompt,12));
     slow.complete=slow.clear=1;
-    CHECK(should_replace(work,x,slow,prompt));
+    CHECK(control_better(slow,prompt,12));
     window(24,0); out.count=1; out.best.split=1;
     respect_window(out);
     CHECK(out.best.root==0 && out.hybrid.stalled_guard==4);
@@ -298,6 +244,7 @@ static int reserve_draws(int limit) {
 static int capped_batches(int unit,bool danger) {
     Request q={}; q.data=duel(); q.seq=-1; q.depth=12;
     q.data.board.units[0].hp=5;
+    q.data.board.bag_count=q.data.board.bag_slots=1;
     q.data.board.stock[DICE]=1; q.data.board.potions=1<<DICE;
     q.data.pool_count=q.data.intent_pools=1; q.data.pools[0].mask=7;
     q.budget=unit; q.adaptive=1;
@@ -306,12 +253,15 @@ static int capped_batches(int unit,bool danger) {
     __builtin_memset(&out,0,sizeof(out));
     work.repeat=work.stalled=work.seed_count=0;
     v8_pack(&q,pools,&work,&out);
-    CHECK(work.dice_budget==dice_size(q.data) && work.dice_budget>0);
-    CHECK(!reserve_draws(unit-work.dice_budget) && work.extra>0);
+    CHECK(!work.dice_budget && !work.allow_items);
+    CHECK(!reserve_draws(unit) && work.extra>0);
+    v8_branch(&q,pools,&work,&out,2);
+    CHECK(work.allow_items && work.dice_budget==dice_size(q.data) && work.dice_budget>0);
     CHECK(out.budget==unit);
 
     out.best=candidate(0,1);
     if (danger) out.best.hits=out.best.lost=1;
+    out.baseline=out.best;
     out.dice_checked=work.dice_budget;
     v8_end(&q,pools,&out,nullptr);
     int limit=unit;
@@ -397,13 +347,16 @@ static int schedules() {
         q.data.board.units[0].hp=(i&1)?1:7; work.stalled=(i&2)?5:0; work.repeat=(i&4);
         out.plans[0].urgent=out.plans[0].hits=i&1;
         allocate_search(q,work,out); CHECK(q.depth==12 && q.budget==2560);
-        v8_schedule(&q,&work,&out,REVIEW);
-        CHECK(work.n==256 && work.base_cap==256 && work.more && out.review==256);
+        // A rejected replay may already have charged a review. Each
+        // iteration represents a fresh request with that many sunk trials.
+        out.review=i;
+        v8_schedule(&q,nullptr,&work,&out,REVIEW);
+        CHECK(work.n==256 && work.base_cap==256 && work.more && out.review==256+i);
         CHECK(out.min_reviews==64 && out.max_reviews==64);
     }
     out.plans[0].urgent=out.plans[0].hits=work.repeat=work.stalled=0;
     for(int i=0;i<4;++i) out.plans[i].boundary=1;
-    v8_schedule(&q,&work,&out,REVIEW);
+    v8_schedule(&q,nullptr,&work,&out,REVIEW);
     CHECK(!work.more && work.n==512 && work.base_cap==512);
     for(int i=0;i<4;++i) out.plans[i].boundary=0;
     out.plans[0].boundary=1;out.plans[0].turns=7;out.plans[0].model_unknown=1;
@@ -433,14 +386,14 @@ static int schedules() {
     out.certified={};
     work.dice_budget=30;work.combos=1; q.data.intent_pools=1;
     for(int i=0;i<4;++i) out.plans[i].span=3;
-    v8_schedule(&q,&work,&out,REVIEW);
+    v8_schedule(&q,nullptr,&work,&out,REVIEW);
     CHECK(work.more && work.n%4==0 && work.n*3<=work.base_cap);
     CHECK(work.base_cap==242 && work.base_cap+work.dice_budget+out.attempts<=work.limit);
     work.combos=work.dice_budget=q.data.intent_pools=0;
     for(int i=0;i<4;++i) out.plans[i].span=1;
-    v8_schedule(&q,&work,&out,REVIEW);
+    v8_schedule(&q,nullptr,&work,&out,REVIEW);
     out.attempts+=work.n;
-    v8_schedule(&q,&work,&out,EXTEND);
+    v8_schedule(&q,nullptr,&work,&out,EXTEND);
     CHECK(work.goal==16 && work.n==256 && out.extension==256 && out.attempts+work.n==2560);
     work.n=1; work.extra=0;work.base[0]=0;
     work.rows[0]=out.plans[0];work.rows[0].horizon=16; work.rows[0].turns=work.rows[0].length=16;

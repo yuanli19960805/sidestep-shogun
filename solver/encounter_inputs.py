@@ -153,13 +153,13 @@ def _encode_actor(q,u,i,e,g,env,kinds,needed):
 
 
 def _phases(row,data,kinds,needed):
-    from phase_model import SATO_LAYOUTS, _pool, shogun_transition
+    from phase_model import SATO_LAYOUTS, _pool, phase_two_hp
     actors=row.get("enemies") or []
     env=row.get("encounter") or {}
     q,l=data.duel,data.board.living
     if any(e.get("kind")=="ShogunPhase1Boss" for e in actors):
-        plan=shogun_transition(row)
-        if plan and data.pool_count<len(data.pools):
+        hp=phase_two_hp(row)
+        if hp is not None and data.pool_count<len(data.pools):
             j=data.pool_count
             d=data.pools[j]
             d.base[:3]=[1,1,1]
@@ -168,7 +168,7 @@ def _phases(row,data,kinds,needed):
             data.board.previous[j]=-1
             data.pool_count+=1
             q.phase_pool=data.pool_count
-            q.phase_hp=plan["spawns"][0]["hp"]
+            q.phase_hp=hp
     visible=[e for e in actors if e.get("kind")=="SatoBoss"]
     hidden=env.get("sato")
     if row.get("cells")!=7 or len(visible)+bool(hidden)!=1:return
@@ -250,7 +250,7 @@ def _encode(row,state,data,kinds,potions):
         species=q.species[j]
         if k in RANGED:species.flags|=1
         if k not in needed:continue
-        info=g["profiles"].get(k) or profile(row,k)
+        info=profile(row,k)
         hp=info["hp"]
         if not hp or hp.get("None") is None:continue
         vals=("None","ReactiveShield","DoubleStrike","Heavy","Quick","Corrupted")

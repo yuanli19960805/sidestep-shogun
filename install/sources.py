@@ -21,12 +21,12 @@ NVRTC = ("nvrtc-12.9.86.zip",
          "72972ebdcf504d69462d3bcd67e7b81edd25d0fb85a2c46d3ea3517666636349")
 NV_DLLS = ("nvrtc64_120_0.dll", "nvrtc-builtins64_129.dll")
 BRIDGE = {"mod/Decisions.cs", "mod/SolverBridge.cs", "mod/StateLogger.cs",
-          "solver/rules.py", "solver/enemy_ai.py", "solver/evaluator.py"}
+          "solver/rules.py", "solver/enemy_ai.py"}
 LOCAL_SOURCES = {
-    "mod/ContinuousPlay.cs", "mod/CudaWorker.cs", "mod/EncounterReadout.cs", "mod/EnemyDrawSnapshot.cs",
-    "mod/PendingHazards.cs", "mod/RuntimeEnvironment.cs", "mod/SolverProcessJob.cs",
+    "mod/BoardPolling.cs", "mod/ContinuousPlay.cs", "mod/CudaWorker.cs", "mod/EncounterReadout.cs", "mod/EnemyDrawSnapshot.cs",
+    "mod/FullRun.cs", "mod/PendingHazards.cs", "mod/RuntimeEnvironment.cs", "mod/SolverProcessJob.cs",
     "solver/cuda_backend.py", "solver/cuda_search.cu", "solver/sidestep_worker.py",
-    "solver/draw_model.py", "solver/draw_oracle.py", "solver/encounter_inputs.py",
+    "solver/draw_model.py", "solver/encounter_inputs.py",
     "solver/encounter_model.py", "solver/phase_model.py",
 }
 PLUGINS = ("ShogunStateLogger.dll", "Sidestep.FrameGuard.dll")

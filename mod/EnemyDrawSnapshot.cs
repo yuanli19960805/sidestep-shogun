@@ -114,13 +114,16 @@ public partial class StateLoggerPlugin
         // Read optional fields on the Unity thread.
         internal static void Append(Enemy enemy, List<string> parts)
         {
+            if (enemy.Action == CombatEnums.ActionEnum.PlayTile)
+            {
+                object effect = null;
+                try { if (Effect != null) effect = Effect.GetValue(enemy); }
+                catch (Exception) { /* Keep the draw pools even if the effect was unavailable. */ }
+                if (effect is Enum) parts.Add("\"tileEffectToPlay\":" + Str(effect.ToString()));
+                else parts.Add("\"tileEffectUnavailable\":true");
+            }
             try
             {
-                if (enemy.Action == CombatEnums.ActionEnum.PlayTile && Effect != null)
-                {
-                    object effect = Effect.GetValue(enemy);
-                    if (effect is Enum) parts.Add("\"tileEffectToPlay\":" + Str(effect.ToString()));
-                }
                 Pool[] pools = FindPools(enemy.GetType());
                 if (pools.Length == 0) return;
                 List<string> items = new List<string>(pools.Length);

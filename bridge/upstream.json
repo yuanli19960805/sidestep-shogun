@@ -29,7 +29,7 @@
     },
     "mod/SolverBridge.cs": {
       "sha256": "257547961cd5c693fa8430067c484d6b6bf1e394361b8b52555df9a48151cec0",
-      "result": "a509748e1b4ae50f5d9625ecbdf7d7267a96e1693b116322afa0ff9bcbd4fd76",
+      "result": "bdb4de722fbfc85656d993a84e4d7b360727291c69aee8ccc0ff1eba12c09e4c",
       "edits": [
         [
           1,
@@ -608,15 +608,7 @@
               ],
               " ||"
             ],
-            [
-              "                    (result.Best == null &&",
-              [
-                174,
-                15,
-                16
-              ],
-              "= null))"
-            ],
+            "                    ((result.Best == null) == (result.Potion == null)))",
             "                    throw new InvalidDataException(\"Incomplete CUDA reply.\");",
             [
               "        ",
@@ -957,7 +949,7 @@
     },
     "mod/StateLogger.cs": {
       "sha256": "2bbfec7c96ab0228540428f379a371a47525b5bcce80cf77f499dda6a769f7c7",
-      "result": "c7c0b86da4b93bb6aa9452ef1d65a030247b13f4e3839f21c617ae0d36259cd6",
+      "result": "2a5497475188b66f6280e104680e8d406d249857420c5e2501f08d79ac4a17e3",
       "edits": [
         [
           1,
@@ -1015,7 +1007,7 @@
           9,
           3,
           [
-            "// F9 toggles combat automation."
+            "// F9 toggles combat. F11 also handles navigation and rewards."
           ]
         ],
         [
@@ -1159,7 +1151,7 @@
                 0,
                 24
               ],
-              "F9 toggles combat-only CUDA autoplay",
+              "F9 toggles combat-only CUDA autoplay, F11 toggles one full run",
               [
                 87,
                 43,
@@ -1226,6 +1218,13 @@
               0,
               13
             ]
+          ]
+        ],
+        [
+          115,
+          1,
+          [
+            "            PollBackground();"
           ]
         ],
         [
@@ -2075,6 +2074,20 @@
           ]
         ],
         [
+          264,
+          1,
+          [
+            "        foreach (Potion held in ReadHeldPotions())"
+          ]
+        ],
+        [
+          266,
+          0,
+          [
+            "            if (held == null) continue;"
+          ]
+        ],
+        [
           276,
           1,
           [
@@ -2917,67 +2930,9 @@
         ],
         [
           464,
-          0,
+          1,
           [
-            [
-              [
-                1140,
-                0,
-                24
-              ],
-              "PotionSlotClearing()"
-            ],
-            [
-              43,
-              0,
-              5
-            ],
-            [
-              1099,
-              0,
-              57
-            ],
-            [
-              "        Potion[] held = manager == null ? null :",
-              [
-                1100,
-                30,
-                20
-              ],
-              ";"
-            ],
-            [
-              "        if (hel",
-              [
-                139,
-                19,
-                17
-              ],
-              " false;"
-            ],
-            [
-              [
-                264,
-                0,
-                24
-              ],
-              "potion in held)"
-            ],
-            [
-              [
-                1103,
-                0,
-                30
-              ],
-              " && potion.AlreadyUsed) return true;"
-            ],
-            "        return false;",
-            [
-              78,
-              0,
-              5
-            ],
-            ""
+            "    private string WhyHeroCannotAct(bool waitingForResult = false)"
           ]
         ],
         [
@@ -3042,33 +2997,27 @@
           472,
           0,
           [
-            "        if (PotionSlotClearing()) return \"waiting for the used potion to leave its slot\";"
+            "        if (waitingForResult)",
+            "        {",
+            "            if (boardWatch == null || boardWatch.InventoryChanged()) return \"inventory changed during search\";",
+            "        }",
+            "        else if (PotionSlotClearing(ReadHeldPotions())) return \"waiting for the used potion to leave its slot\";"
           ]
         ],
         [
           475,
+          1,
+          [
+            "        TilesManager manager = TilesManager.Instance;",
+            "        if (manager == null || manager.Deck == null || manager.DraggingTile) return \"a tile is being moved\";",
+            "        foreach (Tile tile in manager.Deck)"
+          ]
+        ],
+        [
+          477,
           0,
           [
-            [
-              "        if (",
-              [
-                493,
-                13,
-                21
-              ],
-              " == null || ",
-              [
-                493,
-                13,
-                22
-              ],
-              "DraggingTile",
-              [
-                477,
-                42,
-                33
-              ]
-            ]
+            "            if (tile == null) continue;"
           ]
         ],
         [
@@ -3141,7 +3090,8 @@
           505,
           0,
           [
-            "        if (PotionSlotClearing()) return false; // Skip inventory snapshots during removal."
+            "        Potion[] held = ReadHeldPotions();",
+            "        if (PotionSlotClearing(held)) return false;"
           ]
         ],
         [
@@ -3182,8 +3132,16 @@
                 0,
                 69
               ],
-              ", tiles);"
+              ", tiles, held);"
             ]
+          ]
+        ],
+        [
+          522,
+          0,
+          [
+            "        if (boardWatch == null) boardWatch = new BoardWatch();",
+            "        boardWatch.Capture(combat, hero, scene.Room, tiles, held);"
           ]
         ],
         [
@@ -3230,6 +3188,20 @@
           []
         ],
         [
+          530,
+          1,
+          [
+            [
+              [
+                530,
+                0,
+                41
+              ],
+              ", held);"
+            ]
+          ]
+        ],
+        [
           531,
           3,
           [
@@ -3246,11 +3218,7 @@
                 0,
                 84
               ],
-              [
-                879,
-                75,
-                19
-              ]
+              ", List<Tile> tiles, Potion[] held)"
             ]
           ]
         ],
@@ -3641,6 +3609,13 @@
               ],
               "skills)"
             ]
+          ]
+        ],
+        [
+          641,
+          1,
+          [
+            "        foreach (Potion potion in held)"
           ]
         ],
         [
@@ -4625,28 +4600,35 @@
           []
         ],
         [
+          1027,
+          1,
+          [
+            [
+              [
+                1027,
+                0,
+                80
+              ],
+              ", Potion[] held)"
+            ]
+          ]
+        ],
+        [
+          1043,
+          1,
+          [
+            "        foreach (Potion potion in held)"
+          ]
+        ],
+        [
           1063,
           1,
           []
         ],
         [
-          1103,
-          1,
-          [
-            [
-              [
-                1103,
-                0,
-                30
-              ],
-              " && !potion.AlreadyUsed",
-              [
-                1103,
-                30,
-                21
-              ]
-            ]
-          ]
+          1096,
+          12,
+          []
         ],
         [
           1156,
@@ -4816,6 +4798,7 @@
           0,
           [
             "            instance.solver.Cancel();",
+            "            instance.boardWatch = null;",
             "            instance.combatEpoch++;",
             "            instance.queuedTileTurn = null;",
             [
@@ -4840,6 +4823,7 @@
               9
             ],
             "            instance.solver.Cancel();",
+            "            instance.boardWatch = null;",
             "            instance.queuedTileTurn = null;",
             [
               1368,
@@ -4865,8 +4849,20 @@
     },
     "solver/enemy_ai.py": {
       "sha256": "ecf79585d39fa7adfbdfd8261a26bf4b8f449bb22ea907317a4e76a4407e5b2a",
-      "result": "753d421f2fb6fe2c9ee2f570eb783400430c0c8825b525348c3dab9fe1e8eca8",
+      "result": "a5bd680e7720128be7ec6d73be7b01e071dcd4500d42f8884844b4e73d10674d",
       "edits": [
+        [
+          1,
+          14,
+          [
+            "\"\"\"Attack definitions and visible enemy intent for the CUDA input.\"\"\""
+          ]
+        ],
+        [
+          16,
+          2,
+          []
+        ],
         [
           30,
           0,
@@ -5038,8 +5034,23 @@
           ]
         ],
         [
+          79,
+          2,
+          []
+        ],
+        [
+          82,
+          3,
+          []
+        ],
+        [
+          86,
+          6,
+          []
+        ],
+        [
           101,
-          1,
+          943,
           [
             [
               [
@@ -5052,16 +5063,33 @@
           ]
         ],
         [
-          332,
-          2,
+          1069,
+          31,
           []
         ]
       ]
     },
     "solver/rules.py": {
       "sha256": "3aac59a56fb6263b71cce92033acc336fa117d5a58dd4da244925aa93e250a18",
-      "result": "ff43bfcbca6118198e7de5c11a3406e0dea3c926abc70763f497f8db38f4199e",
+      "result": "ac849578466f7e576939535a843e4003c9e151e8cea40ddb0cb50a8fd949c69e",
       "edits": [
+        [
+          1,
+          5,
+          [
+            "\"\"\"Decode observed actors and actions for the CUDA simulator.\"\"\""
+          ]
+        ],
+        [
+          8,
+          3,
+          []
+        ],
+        [
+          12,
+          1,
+          []
+        ],
         [
           17,
           0,
@@ -5130,7 +5158,7 @@
         ],
         [
           257,
-          0,
+          102,
           [
             "    wave_limit_known: bool = False",
             [
@@ -5173,45 +5201,6 @@
             "    chilling_blood: bool = False",
             "    central_bonus: int = 0",
             "    overflow_guard: bool = False"
-          ]
-        ],
-        [
-          299,
-          2,
-          [
-            "    # Record returned tiles separately to avoid double-counting cooldown costs."
-          ]
-        ],
-        [
-          304,
-          1,
-          [
-            [
-              [
-                304,
-                0,
-                27
-              ],
-              "Include indirect kills during the active tile."
-            ]
-          ]
-        ],
-        [
-          313,
-          0,
-          [
-            "    revived: int = 0",
-            "    shield_breaks: int = 0  # Hero shields consumed.",
-            "    hero_hits: int = 0  # An unshielded contact may leave HP unchanged.",
-            [
-              "    _pending_progeny: list[in",
-              [
-                243,
-                21,
-                31
-              ],
-              ", init=False, repr=False, compare=False)"
-            ]
           ]
         ],
         [
@@ -5771,2831 +5760,9 @@
           ]
         ],
         [
-          643,
-          1,
-          [
-            [
-              [
-                643,
-                0,
-                64
-              ],
-              ", directional=True)"
-            ]
-          ]
-        ],
-        [
-          651,
-          0,
-          [
-            [
-              [
-                1211,
-                4,
-                28
-              ],
-              "hero.cell"
-            ]
-          ]
-        ],
-        [
-          655,
-          2,
-          [
-            "        # Resolve displacement even if the initial effect was lethal."
-          ]
-        ],
-        [
-          658,
-          2,
-          [
-            [
-              "        ",
-              [
-                659,
-                12,
-                70
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          674,
-          2,
-          [
-            "        # Capture the obstacle before movement callbacks."
-          ]
-        ],
-        [
-          677,
-          0,
-          [
-            [
-              "    ",
-              [
-                919,
-                0,
-                42
-              ],
-              [
-                679,
-                30,
-                20
-              ],
-              ")"
-            ]
-          ]
-        ],
-        [
-          678,
-          2,
-          [
-            [
-              "        ",
-              [
-                922,
-                4,
-                10
-              ],
-              ""
-            ],
-            [
-              "            _collision",
-              [
-                679,
-                16,
-                6
-              ],
-              [
-                679,
-                28,
-                12
-              ],
-              "behind[0]",
-              [
-                679,
-                50,
-                11
-              ],
-              "hero_",
-              [
-                679,
-                61,
-                6
-              ],
-              "=True)"
-            ]
-          ]
-        ],
-        [
-          692,
-          1,
-          [
-            [
-              [
-                692,
-                0,
-                17
-              ],
-              ", hero.cell",
-              [
-                692,
-                17,
-                12
-              ],
-              ", target_cell"
-            ]
-          ]
-        ],
-        [
-          694,
-          1,
+          569,
+          1296,
           []
-        ],
-        [
-          828,
-          1,
-          [
-            "    # Capture targets before changing facing."
-          ]
-        ],
-        [
-          830,
-          0,
-          [
-            [
-              "        hi",
-              [
-                807,
-                13,
-                40
-              ]
-            ]
-          ]
-        ],
-        [
-          831,
-          1,
-          [
-            [
-              "        ",
-              [
-                757,
-                4,
-                11
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          920,
-          0,
-          [
-            [
-              "    ",
-              [
-                1227,
-                8,
-                20
-              ],
-              ""
-            ],
-            "        target.cell = start  # Retain the original cell after death."
-          ]
-        ],
-        [
-          923,
-          3,
-          [
-            [
-              "        _collision",
-              [
-                923,
-                16,
-                8
-              ],
-              "target",
-              [
-                923,
-                32,
-                13
-              ],
-              [
-                923,
-                71,
-                9
-              ],
-              [
-                821,
-                76,
-                22
-              ],
-              ")"
-            ]
-          ]
-        ],
-        [
-          940,
-          3,
-          [
-            [
-              "    _collision(state, agent, behind, outcom",
-              [
-                1628,
-                32,
-                27
-              ],
-              "synergy=False)"
-            ]
-          ]
-        ],
-        [
-          946,
-          5,
-          [
-            "def _collision(state, flying, obstacle, outcome, hero_credit, synergy=True):",
-            "    \"\"\"Resolve both sides of a collision.\"\"\"",
-            [
-              [
-                643,
-                4,
-                20
-              ],
-              "flying, obstacle, 1",
-              [
-                923,
-                69,
-                25
-              ],
-              ", synergy=synergy, hero_credit=hero_credit)"
-            ],
-            [
-              [
-                643,
-                4,
-                20
-              ],
-              "obstacle, flying, 1",
-              [
-                923,
-                69,
-                25
-              ],
-              ", synergy=synergy, hero_credit=hero_credit)"
-            ]
-          ]
-        ],
-        [
-          953,
-          1,
-          [
-            [
-              [
-                953,
-                0,
-                46
-              ],
-              ", *, origin=None):"
-            ]
-          ]
-        ],
-        [
-          960,
-          1,
-          [
-            [
-              [
-                960,
-                0,
-                15
-              ],
-              "(",
-              [
-                960,
-                15,
-                12
-              ],
-              "if origin is None else origin) ",
-              [
-                960,
-                27,
-                11
-              ]
-            ]
-          ]
-        ],
-        [
-          969,
-          2,
-          [
-            [
-              [
-                969,
-                0,
-                20
-              ],
-              [
-                1410,
-                59,
-                22
-              ],
-              [
-                969,
-                20,
-                7
-              ]
-            ],
-            [
-              [
-                970,
-                0,
-                32
-              ],
-              "None",
-              [
-                970,
-                40,
-                36
-              ],
-              "hero_credit=",
-              [
-                821,
-                76,
-                22
-              ],
-              ")"
-            ],
-            "",
-            "",
-            "def _units(state):",
-            "    \"\"\"Return delayed-effect owners in snapshot order.\"\"\"",
-            [
-              "    return [state.hero, *state.enemies] + ([state.soul]",
-              [
-                1063,
-                3,
-                18
-              ],
-              "not None else [])"
-            ],
-            "",
-            "",
-            [
-              "def _owner_index",
-              [
-                748,
-                14,
-                16
-              ],
-              "):"
-            ],
-            "    return next((i for i, unit in enumerate(_units(state)) if unit is attacker), -1)",
-            "",
-            "",
-            [
-              "def _replac",
-              [
-                1761,
-                10,
-                17
-              ],
-              "enemies, soul):"
-            ],
-            "    \"\"\"Remap effect owners by identity when the actor list changes.\"\"\"",
-            "    before = _units(state) if state.hazards else None",
-            "    state.enemies, state.soul = enemies, soul",
-            [
-              [
-                969,
-                8,
-                7
-              ],
-              "before:"
-            ],
-            "        current = {id(unit): i for i, unit in enumerate(_units(state))}",
-            "        owners = {i: current.get(id(unit), RETIRED_ENEMY if i and not unit.alive and not unit.inanimate",
-            "                                 and unit.kind != \"ShogunPhase1Boss\" else -1)",
-            "                  for i, unit in enumerate(before)}",
-            "        owners[RETIRED_ENEMY] = RETIRED_ENEMY",
-            "        remapped = []",
-            [
-              "        for h",
-              [
-                1114,
-                14,
-                17
-              ],
-              ":"
-            ],
-            "            old = h.get(\"owner\", -1)",
-            "            new = dict(h, owner=owners.get(old, -1))",
-            "            if new[\"owner\"] == RETIRED_ENEMY and old >= 0:",
-            "                new[\"ownerCell\"] = before[old].cell",
-            "            remapped.append(new)",
-            [
-              [
-                1073,
-                0,
-                24
-              ],
-              "remapped"
-            ]
-          ]
-        ],
-        [
-          978,
-          1,
-          [
-            [
-              "        wall = ",
-              [
-                978,
-                29,
-                76
-              ]
-            ],
-            [
-              "        _replac",
-              [
-                1761,
-                10,
-                17
-              ],
-              "state.enemies + [wall], state.soul)"
-            ]
-          ]
-        ],
-        [
-          986,
-          1,
-          [
-            [
-              "    child = ",
-              [
-                986,
-                25,
-                51
-              ]
-            ],
-            [
-              "    _replac",
-              [
-                1761,
-                10,
-                17
-              ],
-              "state.enemies + [child], state.soul)"
-            ],
-            "",
-            "",
-            [
-              "def _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome):"
-            ],
-            "    \"\"\"Resolve pending arrivals before the next tile.\"\"\"",
-            "    for cell in outcome._pending_progeny:",
-            [
-              "        ",
-              [
-                1480,
-                4,
-                19
-              ],
-              ""
-            ],
-            [
-              860,
-              0,
-              17
-            ],
-            [
-              632,
-              0,
-              40
-            ],
-            [
-              "           ",
-              [
-                981,
-                3,
-                27
-              ]
-            ],
-            [
-              "        elif \"Progeny spawn timing\"",
-              [
-                1155,
-                49,
-                26
-              ]
-            ],
-            [
-              "           ",
-              [
-                1155,
-                56,
-                18
-              ],
-              ".append(\"Progeny spawn timing\")"
-            ],
-            "    outcome._pending_progeny.clear()"
-          ]
-        ],
-        [
-          1018,
-          2,
-          [
-            [
-              "        _replac",
-              [
-                1761,
-                10,
-                16
-              ],
-              [
-                1019,
-                7,
-                14
-              ],
-              " + [soul], None)"
-            ]
-          ]
-        ],
-        [
-          1028,
-          0,
-          [
-            [
-              "    soul.intent_effect ",
-              [
-                1145,
-                22,
-                17
-              ],
-              "if choice.tile == \"Summon\" else None"
-            ],
-            [
-              "    if choice",
-              [
-                413,
-                16,
-                21
-              ],
-              " and choice.tile ==",
-              [
-                22,
-                69,
-                17
-              ],
-              ":"
-            ],
-            "        # Schedule the warning before resolving the attack.",
-            "        even, odd = list(range(0, state.cells, 2)), list(range(1, state.cells, 2))",
-            [
-              [
-                1073,
-                0,
-                52
-              ],
-              "3, \"owner\": _owner_index(state, soul),"
-            ],
-            "                                          \"groups\": [[], even, odd, even]}]"
-          ]
-        ],
-        [
-          1036,
-          0,
-          [
-            [
-              [
-                1480,
-                0,
-                22
-              ],
-              " or",
-              [
-                1049,
-                6,
-                22
-              ]
-            ],
-            [
-              660,
-              0,
-              14
-            ]
-          ]
-        ],
-        [
-          1041,
-          2,
-          [
-            [
-              "        _replace_",
-              [
-                1041,
-                14,
-                7
-              ],
-              "(state,",
-              [
-                1041,
-                23,
-                44
-              ],
-              ", down)"
-            ]
-          ]
-        ],
-        [
-          1049,
-          2,
-          []
-        ],
-        [
-          1056,
-          0,
-          [
-            [
-              "                _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1057,
-          1,
-          [
-            [
-              [
-                1057,
-                0,
-                37
-              ],
-              [
-                1145,
-                4,
-                21
-              ],
-              [
-                1057,
-                55,
-                6
-              ],
-              [
-                1057,
-                62,
-                6
-              ],
-              "\" else 1"
-            ]
-          ]
-        ],
-        [
-          1061,
-          1,
-          [
-            [
-              "        effect = soul.intent_effect or (",
-              [
-                74,
-                43,
-                14
-              ],
-              " if",
-              [
-                1061,
-                57,
-                18
-              ],
-              " == \"Summon\" else",
-              [
-                1061,
-                76,
-                12
-              ]
-            ],
-            [
-              [
-                1061,
-                0,
-                77
-              ],
-              "effect))"
-            ]
-          ]
-        ],
-        [
-          1063,
-          1,
-          [
-            [
-              [
-                1063,
-                0,
-                25
-              ],
-              " and soul.alive:"
-            ]
-          ]
-        ],
-        [
-          1071,
-          1,
-          [
-            "        # Keep the grid order used by the bridge.",
-            [
-              [
-                1071,
-                0,
-                16
-              ],
-              "list(range(max(0, ",
-              [
-                1071,
-                29,
-                8
-              ],
-              "), min(",
-              [
-                1071,
-                67,
-                11
-              ],
-              ", cell + 2)))"
-            ]
-          ]
-        ],
-        [
-          1073,
-          1,
-          [
-            [
-              [
-                1073,
-                0,
-                103
-              ],
-              ","
-            ],
-            [
-              "                                          \"owner\": _owner_index",
-              [
-                748,
-                14,
-                16
-              ],
-              ")",
-              [
-                1385,
-                74,
-                27
-              ]
-            ]
-          ]
-        ],
-        [
-          1076,
-          1,
-          [
-            [
-              [
-                1076,
-                0,
-                71
-              ],
-              ", effect=\"None\","
-            ],
-            "                retired_enemy=False, owner_cell=None):"
-          ]
-        ],
-        [
-          1084,
-          1,
-          [
-            [
-              "        if retired_enemy and",
-              [
-                950,
-                38,
-                25
-              ],
-              "and not agent.inanimate:"
-            ],
-            [
-              "            damag",
-              [
-                1569,
-                12,
-                25
-              ]
-            ],
-            [
-              [
-                1084,
-                0,
-                58
-              ],
-              "directional=False,"
-            ],
-            "                 retired_cell=owner_cell if retired_enemy else None)",
-            "        if effect != \"None\":",
-            [
-              "            hit_effec",
-              [
-                1084,
-                15,
-                26
-              ],
-              "effect",
-              [
-                1084,
-                47,
-                9
-              ],
-              ")"
-            ]
-          ]
-        ],
-        [
-          1094,
-          1,
-          [
-            [
-              [
-                1094,
-                0,
-                100
-              ],
-              ","
-            ],
-            [
-              "                                          \"owner\": _owner_index",
-              [
-                748,
-                14,
-                16
-              ],
-              ")}]"
-            ]
-          ]
-        ],
-        [
-          1108,
-          1,
-          [
-            [
-              [
-                1108,
-                0,
-                82
-              ],
-              ","
-            ],
-            [
-              "                                          \"owner\": _owner_index",
-              [
-                748,
-                14,
-                16
-              ],
-              ")}]"
-            ]
-          ]
-        ],
-        [
-          1114,
-          0,
-          [
-            "    units = _units(state)"
-          ]
-        ],
-        [
-          1115,
-          0,
-          [
-            [
-              "    ",
-              [
-                1480,
-                0,
-                22
-              ],
-              " or",
-              [
-                1049,
-                6,
-                22
-              ]
-            ],
-            [
-              860,
-              0,
-              17
-            ],
-            "        owner = hazard.get(\"owner\", -1)",
-            "        attacker = units[owner] if type(owner) is int and 0 <= owner < len(units) else None"
-          ]
-        ],
-        [
-          1116,
-          0,
-          [
-            [
-              "        if not",
-              [
-                1117,
-                69,
-                31
-              ],
-              " and not hazard.get(\"arrows\") and len(cells) >= 2:"
-            ],
-            "            # Resolve the center first without mutating shared groups.",
-            "            cells = sorted(cells)",
-            "            if len(cells) > 2 or cells[0] != 0:",
-            "                cells[0], cells[1] = cells[1], cells[0]"
-          ]
-        ],
-        [
-          1117,
-          1,
-          [
-            [
-              [
-                1117,
-                0,
-                31
-              ],
-              "attacker",
-              [
-                1117,
-                35,
-                65
-              ],
-              ","
-            ],
-            "                        hazard.get(\"effect\", \"None\"), owner == RETIRED_ENEMY, hazard.get(\"ownerCell\"))"
-          ]
-        ],
-        [
-          1120,
-          1,
-          [
-            [
-              [
-                1120,
-                0,
-                19
-              ],
-              " []",
-              [
-                1480,
-                3,
-                19
-              ],
-              " else",
-              [
-                1120,
-                19,
-                34
-              ]
-            ],
-            [
-              "    _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1124,
-          1,
-          [
-            "    \"\"\"Apply status effects in snapshot order before delayed attacks.\"\"\""
-          ]
-        ],
-        [
-          1129,
-          0,
-          [
-            "        agent.ice = max(0, agent.ice - 1)",
-            [
-              "    _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1144,
-          0,
-          [
-            [
-              "    _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1145,
-          1,
-          [
-            [
-              [
-                1145,
-                0,
-                57
-              ],
-              " and attacker.ice <= 1:"
-            ]
-          ]
-        ],
-        [
-          1147,
-          0,
-          [
-            [
-              "        _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1153,
-          0,
-          [
-            [
-              1210,
-              0,
-              30
-            ],
-            [
-              [
-                1211,
-                0,
-                32
-              ],
-              "attacker.cell"
-            ],
-            [
-              1212,
-              0,
-              51
-            ]
-          ]
-        ],
-        [
-          1210,
-          3,
-          []
-        ],
-        [
-          1280,
-          0,
-          [
-            [
-              "        _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)  # Resolve pending arrivals before moving."
-            ]
-          ]
-        ],
-        [
-          1284,
-          0,
-          [
-            [
-              "            ",
-              [
-                1210,
-                4,
-                26
-              ],
-              ""
-            ],
-            [
-              "                ",
-              [
-                1149,
-                8,
-                20
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          1302,
-          0,
-          [
-            [
-              "        _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1304,
-          0,
-          [
-            "",
-            "",
-            [
-              "def _",
-              [
-                1523,
-                12,
-                14
-              ]
-            ],
-            [
-              [
-                284,
-                8,
-                29
-              ],
-              "freezable:"
-            ],
-            [
-              "        ",
-              [
-                1347,
-                16,
-                21
-              ],
-              ""
-            ],
-            [
-              "        ",
-              [
-                1354,
-                52,
-                20
-              ],
-              "tile_to_play = \"Wait\", None"
-            ]
-          ]
-        ],
-        [
-          1317,
-          3,
-          [
-            [
-              [
-                1317,
-                0,
-                6
-              ],
-              [
-                1317,
-                23,
-                45
-              ],
-              ":"
-            ],
-            [
-              "        _freeze(",
-              [
-                1319,
-                8,
-                6
-              ],
-              ")"
-            ]
-          ]
-        ],
-        [
-          1340,
-          0,
-          [
-            [
-              "        if state.overflow_guard and",
-              [
-                1340,
-                34,
-                23
-              ],
-              " > hero.max_hp:"
-            ],
-            [
-              "            ",
-              [
-                1342,
-                8,
-                18
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          1346,
-          3,
-          [
-            "            _freeze(enemy)"
-          ]
-        ],
-        [
-          1396,
-          3,
-          [
-            [
-              "    \"\"\"Resolve traps for new occupants. Pass",
-              [
-                1398,
-                42,
-                14
-              ],
-              "cell is unmodel",
-              [
-                1398,
-                104,
-                6
-              ]
-            ]
-          ]
-        ],
-        [
-          1404,
-          1,
-          [
-            [
-              [
-                1404,
-                0,
-                24
-              ],
-              "None",
-              [
-                1404,
-                34,
-                34
-              ],
-              "hero_credit",
-              [
-                1404,
-                77,
-                6
-              ]
-            ]
-          ]
-        ],
-        [
-          1406,
-          0,
-          [
-            [
-              "    _arrive",
-              [
-                981,
-                9,
-                16
-              ],
-              "outcome)"
-            ]
-          ]
-        ],
-        [
-          1442,
-          1,
-          [
-            [
-              [
-                1442,
-                0,
-                69
-              ],
-              ", *, synergy=True, directional=None,"
-            ],
-            "             hero_credit=None, retired_cell=None):"
-          ]
-        ],
-        [
-          1445,
-          1,
-          [
-            [
-              [
-                1445,
-                0,
-                6
-              ],
-              [
-                1227,
-                10,
-                17
-              ],
-              " or",
-              [
-                1445,
-                6,
-                24
-              ]
-            ]
-          ]
-        ],
-        [
-          1447,
-          0,
-          [
-            "    retaliate = False",
-            [
-              [
-                1622,
-                0,
-                24
-              ],
-              "horns",
-              [
-                1168,
-                33,
-                33
-              ]
-            ],
-            [
-              "        if",
-              [
-                1567,
-                20,
-                34
-              ],
-              ".kind =",
-              [
-                91,
-                5,
-                21
-              ],
-              ":"
-            ],
-            [
-              "            retaliate = any(t",
-              [
-                1054,
-                21,
-                23
-              ],
-              " for t in attacker.queue)"
-            ],
-            [
-              462,
-              0,
-              13
-            ],
-            [
-              "        ",
-              [
-                1099,
-                0,
-                26
-              ],
-              " if",
-              [
-                1567,
-                20,
-                22
-              ],
-              "else retired_cell"
-            ],
-            [
-              "            retaliate = origin is not None and ",
-              [
-                921,
-                35,
-                18
-              ],
-              "origin) == 1"
-            ],
-            "    # Track scoring credit separately from the source used for reactions.",
-            "    if hero_credit is None:",
-            [
-              "        hero_credit =",
-              [
-                821,
-                75,
-                23
-              ]
-            ],
-            "    # Count contact before applying damage modifiers.",
-            [
-              [
-                1603,
-                0,
-                27
-              ],
-              " and not",
-              [
-                1448,
-                6,
-                15
-              ]
-            ],
-            "        outcome.hero_hits += 1",
-            "    # Preserve the collision flag on reflection.",
-            [
-              "    if (",
-              [
-                1603,
-                7,
-                20
-              ],
-              " and state.karma and not target.shield and value > 0"
-            ],
-            [
-              "           ",
-              [
-                1168,
-                34,
-                21
-              ],
-              [
-                1567,
-                37,
-                25
-              ],
-              "target):"
-            ],
-            [
-              [
-                643,
-                0,
-                24
-              ],
-              "None, attacker",
-              [
-                1233,
-                40,
-                16
-              ],
-              ", collision)"
-            ],
-            [
-              1227,
-              0,
-              28
-            ],
-            [
-              1040,
-              0,
-              18
-            ]
-          ]
-        ],
-        [
-          1450,
-          1,
-          [
-            [
-              "        ",
-              [
-                1603,
-                4,
-                24
-              ],
-              ""
-            ],
-            [
-              [
-                1451,
-                0,
-                26
-              ],
-              "_breaks += 1"
-            ],
-            [
-              "        elif hero_credit",
-              [
-                1450,
-                33,
-                32
-              ]
-            ]
-          ]
-        ],
-        [
-          1454,
-          1,
-          [
-            [
-              [
-                1454,
-                0,
-                70
-              ],
-              ", synergy=synergy",
-              [
-                364,
-                50,
-                15
-              ],
-              "irectional,"
-            ],
-            "                    hero_credit=hero_credit)"
-          ]
-        ],
-        [
-          1458,
-          0,
-          [
-            "    if retaliate:",
-            [
-              "        if",
-              [
-                1567,
-                20,
-                21
-              ],
-              ":"
-            ],
-            [
-              "    ",
-              [
-                643,
-                0,
-                24
-              ],
-              "Non",
-              [
-                915,
-                13,
-                19
-              ],
-              ".retaliation, outcome)"
-            ],
-            [
-              "    ",
-              [
-                1234,
-                0,
-                26
-              ],
-              "Non",
-              [
-                915,
-                13,
-                19
-              ],
-              ".retaliation_",
-              [
-                1234,
-                51,
-                16
-              ]
-            ],
-            [
-              "        elif target.retaliation_",
-              [
-                1321,
-                7,
-                22
-              ]
-            ],
-            [
-              "           ",
-              [
-                953,
-                3,
-                18
-              ],
-              "None, None, outcome, origin=retired_cell)"
-            ]
-          ]
-        ],
-        [
-          1467,
-          1,
-          [
-            [
-              1766,
-              0,
-              27
-            ],
-            [
-              438,
-              0,
-              20
-            ],
-            [
-              [
-                1467,
-                0,
-                10
-              ],
-              [
-                1467,
-                26,
-                72
-              ]
-            ]
-          ]
-        ],
-        [
-          1474,
-          0,
-          [
-            "        # Resolve removal effects separately from the combo streak.",
-            [
-              [
-                1859,
-                0,
-                26
-              ],
-              "Warden\":"
-            ],
-            [
-              "    ",
-              [
-                1632,
-                0,
-                23
-              ],
-              "enemy, outcome)"
-            ]
-          ]
-        ],
-        [
-          1480,
-          0,
-          [
-            [
-              1049,
-              0,
-              28
-            ],
-            [
-              581,
-              0,
-              20
-            ]
-          ]
-        ],
-        [
-          1482,
-          0,
-          [
-            "    if state.sato_room:",
-            [
-              581,
-              0,
-              20
-            ]
-          ]
-        ],
-        [
-          1505,
-          3,
-          [
-            [
-              [
-                1505,
-                0,
-                72
-              ],
-              ":"
-            ],
-            [
-              "        if",
-              [
-                1506,
-                7,
-                15
-              ],
-              [
-                1505,
-                91,
-                20
-              ]
-            ],
-            [
-              "            ",
-              [
-                1506,
-                8,
-                18
-              ],
-              ""
-            ],
-            [
-              "            ",
-              [
-                1507,
-                8,
-                19
-              ],
-              ""
-            ],
-            [
-              "        elif ",
-              [
-                1506,
-                8,
-                6
-              ],
-              "overflow_guard:"
-            ],
-            [
-              "    ",
-              [
-                1506,
-                0,
-                19
-              ],
-              "shield = True"
-            ]
-          ]
-        ],
-        [
-          1523,
-          4,
-          []
-        ],
-        [
-          1529,
-          1,
-          [
-            [
-              [
-                1529,
-                0,
-                81
-              ],
-              "_",
-              [
-                1529,
-                81,
-                7
-              ]
-            ]
-          ]
-        ],
-        [
-          1566,
-          1,
-          [
-            [
-              [
-                1566,
-                0,
-                72
-              ],
-              ", *, synergy=True, directional=None,"
-            ],
-            "                hero_credit=None):",
-            "    if hero_credit is None:",
-            [
-              "        hero_credit =",
-              [
-                821,
-                75,
-                23
-              ]
-            ],
-            [
-              "    if collision",
-              [
-                1317,
-                39,
-                29
-              ],
-              ":"
-            ],
-            [
-              [
-                1579,
-                0,
-                24
-              ],
-              "hikara_bonus"
-            ]
-          ]
-        ],
-        [
-          1568,
-          1,
-          [
-            [
-              [
-                1568,
-                0,
-                39
-              ],
-              " and not attacker.inanimat",
-              [
-                1599,
-                51,
-                27
-              ]
-            ]
-          ]
-        ],
-        [
-          1570,
-          18,
-          [
-            [
-              [
-                1583,
-                0,
-                34
-              ],
-              "synergy:"
-            ],
-            [
-              "        distance =",
-              [
-                1577,
-                15,
-                33
-              ]
-            ],
-            [
-              "        start ",
-              [
-                1579,
-                15,
-                8
-              ],
-              [
-                214,
-                4,
-                15
-              ]
-            ],
-            [
-              "        if distance",
-              [
-                1571,
-                84,
-                20
-              ]
-            ],
-            [
-              "            ",
-              [
-                1572,
-                8,
-                27
-              ],
-              ""
-            ],
-            [
-              [
-                1587,
-                0,
-                11
-              ],
-              "target is not ",
-              [
-                1587,
-                11,
-                6
-              ],
-              "hero and ",
-              [
-                1587,
-                39,
-                6
-              ],
-              "=",
-              [
-                762,
-                9,
-                15
-              ],
-              ":"
-            ],
-            "            if distance == 1:",
-            [
-              "                ",
-              [
-                1579,
-                8,
-                26
-              ],
-              ""
-            ],
-            [
-              "            if start =",
-              [
-                905,
-                11,
-                24
-              ],
-              ":"
-            ],
-            [
-              "        ",
-              [
-                1579,
-                0,
-                24
-              ],
-              "entral",
-              [
-                1579,
-                28,
-                6
-              ]
-            ],
-            [
-              "        if",
-              [
-                1584,
-                16,
-                12
-              ],
-              "active:"
-            ],
-            [
-              "            ",
-              [
-                1584,
-                8,
-                25
-              ],
-              ""
-            ],
-            [
-              "        if",
-              [
-                1584,
-                16,
-                7
-              ],
-              "boosted:"
-            ],
-            [
-              "            ",
-              [
-                1590,
-                8,
-                28
-              ],
-              ""
-            ],
-            "        if directional is None:",
-            [
-              "            directional ",
-              [
-                1579,
-                15,
-                8
-              ],
-              [
-                215,
-                4,
-                16
-              ]
-            ],
-            [
-              "    ",
-              [
-                1576,
-                0,
-                8
-              ],
-              "directional",
-              [
-                1576,
-                30,
-                18
-              ],
-              [
-                1576,
-                70,
-                29
-              ],
-              " and start is not None"
-            ],
-            [
-              "               ",
-              [
-                1587,
-                33,
-                46
-              ],
-              "):"
-            ]
-          ]
-        ],
-        [
-          1589,
-          2,
-          [
-            [
-              [
-                1589,
-                0,
-                7
-              ],
-              "target",
-              [
-                1589,
-                15,
-                19
-              ],
-              "state.iron_ski",
-              [
-                1589,
-                46,
-                6
-              ],
-              "value > 1:"
-            ],
-            [
-              1286,
-              0,
-              18
-            ]
-          ]
-        ],
-        [
-          1594,
-          1,
-          [
-            [
-              [
-                1594,
-                0,
-                7
-              ],
-              "(",
-              [
-                1594,
-                7,
-                22
-              ],
-              " or",
-              [
-                1509,
-                31,
-                18
-              ],
-              ")",
-              [
-                1594,
-                29,
-                24
-              ]
-            ]
-          ]
-        ],
-        [
-          1602,
-          1,
-          [
-            [
-              "        outcome._pending",
-              [
-                1602,
-                13,
-                8
-              ],
-              ".append(",
-              [
-                1602,
-                29,
-                12
-              ]
-            ]
-          ]
-        ],
-        [
-          1605,
-          4,
-          [
-            "        # Record damage before checking for revival.",
-            [
-              [
-                1607,
-                0,
-                10
-              ],
-              [
-                1607,
-                36,
-                16
-              ],
-              "(",
-              [
-                1607,
-                52,
-                12
-              ],
-              " or state.feather):"
-            ],
-            [
-              "    ",
-              [
-                1607,
-                0,
-                26
-              ],
-              [
-                1608,
-                19,
-                6
-              ],
-              ":"
-            ],
-            [
-              "                ",
-              [
-                1457,
-                12,
-                20
-              ],
-              ""
-            ],
-            [
-              "        ",
-              [
-                1522,
-                0,
-                22
-              ],
-              "blood:"
-            ],
-            [
-              "                ",
-              [
-                1466,
-                4,
-                27
-              ],
-              ""
-            ],
-            "                    _freeze(enemy)",
-            [
-              "        if not",
-              [
-                1608,
-                11,
-                8
-              ],
-              [
-                1505,
-                67,
-                16
-              ],
-              "feather:"
-            ],
-            "            state.feather = False",
-            [
-              [
-                1608,
-                0,
-                19
-              ],
-              "hp = target.max_hp = (target.max_hp + 1) // 2"
-            ],
-            "            outcome.revived += 1"
-          ]
-        ],
-        [
-          1610,
-          1,
-          [
-            [
-              [
-                1610,
-                0,
-                11
-              ],
-              "hero_credit:"
-            ]
-          ]
-        ],
-        [
-          1612,
-          1,
-          [
-            [
-              [
-                1612,
-                0,
-                9
-              ],
-              "hero_credit:"
-            ]
-          ]
-        ],
-        [
-          1627,
-          0,
-          [
-            [
-              "                ",
-              [
-                1600,
-                8,
-                26
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          1628,
-          1,
-          [
-            [
-              [
-                1628,
-                0,
-                35
-              ],
-              "hero_credit",
-              [
-                1628,
-                57,
-                10
-              ]
-            ]
-          ]
-        ],
-        [
-          1630,
-          1,
-          [
-            [
-              [
-                1630,
-                0,
-                27
-              ],
-              "hero_credit",
-              [
-                1630,
-                49,
-                10
-              ]
-            ]
-          ]
-        ],
-        [
-          1641,
-          1,
-          [
-            [
-              [
-                1641,
-                0,
-                66
-              ],
-              ", synergy=False)"
-            ]
-          ]
-        ],
-        [
-          1645,
-          5,
-          [
-            "    \"\"\"Resolve chained blasts after freeing the source cell.\"\"\"",
-            "    if warden.first_turn:",
-            [
-              660,
-              0,
-              14
-            ],
-            [
-              [
-                1649,
-                0,
-                45
-              ],
-              [
-                1649,
-                58,
-                6
-              ]
-            ]
-          ]
-        ],
-        [
-          1673,
-          0,
-          [
-            [
-              "        ",
-              [
-                1049,
-                4,
-                24
-              ],
-              ""
-            ],
-            [
-              860,
-              0,
-              17
-            ]
-          ]
-        ],
-        [
-          1687,
-          1,
-          []
-        ],
-        [
-          1697,
-          0,
-          [
-            "    hero.action = action.kind"
-          ]
-        ],
-        [
-          1715,
-          0,
-          [
-            [
-              [
-                1211,
-                0,
-                29
-              ],
-              ",",
-              [
-                1212,
-                7,
-                26
-              ],
-              "hero.cell, True"
-            ]
-          ]
-        ],
-        [
-          1728,
-          2,
-          [
-            "    \"\"\"Use the occupancy at the time of this move.\"\"\""
-          ]
-        ],
-        [
-          1736,
-          6,
-          []
-        ],
-        [
-          1743,
-          5,
-          [
-            [
-              "    elif",
-              [
-                1744,
-                10,
-                26
-              ],
-              [
-                763,
-                45,
-                20
-              ],
-              [
-                1757,
-                26,
-                16
-              ]
-            ]
-          ]
-        ],
-        [
-          1749,
-          10,
-          []
-        ],
-        [
-          1768,
-          0,
-          [
-            "        # Respect an explicit replacement intent during the final frozen turn.",
-            "        if enemy.ice > 1:",
-            [
-              "            ",
-              [
-                1348,
-                16,
-                21
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          1779,
-          4,
-          [
-            [
-              [
-                1779,
-                0,
-                19
-              ],
-              "not ",
-              [
-                1779,
-                19,
-                11
-              ],
-              " or enemy.ice > 1 or",
-              [
-                1049,
-                6,
-                22
-              ]
-            ],
-            "                    break",
-            [
-              "                ",
-              [
-                1016,
-                8,
-                27
-              ],
-              ""
-            ],
-            [
-              "                ",
-              [
-                1781,
-                20,
-                43
-              ],
-              ""
-            ],
-            [
-              "                ",
-              [
-                1020,
-                8,
-                36
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          1784,
-          1,
-          [
-            [
-              [
-                1784,
-                0,
-                20
-              ],
-              " 0 if enemy.ice > 1 else",
-              [
-                1784,
-                20,
-                52
-              ]
-            ]
-          ]
-        ],
-        [
-          1790,
-          1,
-          [
-            [
-              "                doubled = ",
-              [
-                1790,
-                16,
-                6
-              ],
-              "corrupted and (",
-              [
-                1790,
-                55,
-                11
-              ],
-              " == \"KowaBoss\" and",
-              [
-                1790,
-                67,
-                19
-              ],
-              " == \"SmokeBomb\")"
-            ],
-            [
-              "                                               or (enemy.kind == \"ReiBoss\" and",
-              [
-                415,
-                11,
-                21
-              ],
-              "= \"Summon\"))"
-            ],
-            [
-              "                effect = enemy.intent_effect or (",
-              [
-                74,
-                43,
-                14
-              ],
-              " if doubled else enemy.elite)"
-            ],
-            [
-              [
-                1790,
-                0,
-                89
-              ],
-              "ffect))"
-            ]
-          ]
-        ],
-        [
-          1798,
-          0,
-          [
-            [
-              "   ",
-              [
-                1583,
-                72,
-                18
-              ],
-              " = False"
-            ],
-            [
-              "    state.",
-              [
-                431,
-                4,
-                20
-              ]
-            ]
-          ]
-        ],
-        [
-          1804,
-          1,
-          [
-            [
-              "    _replace_",
-              [
-                1804,
-                10,
-                7
-              ],
-              "(state,",
-              [
-                1804,
-                19,
-                68
-              ],
-              ", state.soul)"
-            ]
-          ]
-        ],
-        [
-          1809,
-          0,
-          [
-            [
-              "    for boss",
-              [
-                821,
-                23,
-                17
-              ],
-              ":"
-            ],
-            [
-              "        if boss.kind == \"Kow",
-              [
-                1410,
-                33,
-                17
-              ],
-              "hero.alive",
-              [
-                1814,
-                23,
-                24
-              ],
-              "< (boss.ai_wait_full or 3):"
-            ],
-            "            if boss.ai_wait is not None:",
-            "                boss.ai_wait = max(0, boss.ai_wait - 1)",
-            "            if boss.ai_wait is None or boss.ai_wait == 0:",
-            [
-              "                ",
-              [
-                1819,
-                12,
-                24
-              ],
-              ""
-            ]
-          ]
-        ],
-        [
-          1822,
-          1,
-          []
-        ],
-        [
-          1837,
-          0,
-          [
-            [
-              "        enemy.intent_effect = (",
-              [
-                74,
-                43,
-                14
-              ],
-              [
-                1859,
-                7,
-                19
-              ],
-              "ReiBoss\" and",
-              [
-                408,
-                7,
-                17
-              ]
-            ],
-            "                               and choice.tile == \"Summon\" else None)",
-            [
-              "    ",
-              [
-                1735,
-                0,
-                21
-              ],
-              "(\"Shinobi\", \"Warden\") and choice",
-              [
-                413,
-                16,
-                21
-              ],
-              " and choice.tile:"
-            ],
-            [
-              [
-                397,
-                0,
-                30
-              ],
-              "choice.tile"
-            ]
-          ]
-        ],
-        [
-          1850,
-          0,
-          [
-            [
-              1852,
-              0,
-              48
-            ]
-          ]
-        ],
-        [
-          1852,
-          1,
-          []
-        ]
-      ]
-    },
-    "solver/evaluator.py": {
-      "sha256": "89feafe7da5265f0c0ce524e6ef52ce84d822c7da9aea9724e2b3737d340caa1",
-      "result": "5460c906e7470cd5f74bd6e154cff620bd645f68e42a74352d000251c1fd7be3",
-      "edits": [
-        [
-          193,
-          1,
-          [
-            [
-              [
-                193,
-                0,
-                7
-              ],
-              "inal",
-              [
-                193,
-                24,
-                10
-              ],
-              " for longer lines, evaluated jus",
-              [
-                193,
-                53,
-                24
-              ],
-              [
-                193,
-                92,
-                20
-              ]
-            ]
-          ]
-        ],
-        [
-          608,
-          1,
-          [
-            [
-              [
-                608,
-                0,
-                54
-              ],
-              [
-                608,
-                97,
-                6
-              ],
-              "encourage walking into danger."
-            ]
-          ]
-        ],
-        [
-          616,
-          2,
-          [
-            [
-              "    Both forms",
-              [
-                616,
-                10,
-                6
-              ],
-              [
-                616,
-                17,
-                26
-              ],
-              ". The escape value measures the advantage of a",
-              [
-                616,
-                58,
-                11
-              ],
-              ".\"\"\""
-            ]
-          ]
-        ],
-        [
-          913,
-          2,
-          [
-            [
-              "    as even a poorly ranked move may become useful with a potion",
-              [
-                914,
-                42,
-                31
-              ],
-              "."
-            ]
-          ]
         ]
       ]
     }

@@ -1,0 +1,2853 @@
+{
+  "control": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "Delay": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Wait",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 2,
+        "charged": false
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "CoolUp"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "TwoFacedDancer": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": [],
+      "turnAroundIsFree": true,
+      "freeFlipUsed": false
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [
+      {
+        "name": "TwoFacedDancer",
+        "level": 1
+      }
+    ],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "ComboDeal": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [
+      {
+        "name": "ComboDeal",
+        "level": 1
+      }
+    ],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0,
+      "consumablesThisTurn": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "BackStrike": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "BackStrike",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            -1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": [
+        1
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      },
+      {
+        "attack": {
+          "name": "BackStrike",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            -1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "FreeBack": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      },
+      {
+        "attack": {
+          "name": "BackStrike",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            -1
+          ],
+          "effect": "None",
+          "tileEffect": "FreePlay",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "SaveShield": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": true,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "MassIce",
+      "Edamame",
+      "MassCurse"
+    ],
+    "potionSlots": 3,
+    "potionCount": 3,
+    "groundItems": [
+      {
+        "name": "Shield",
+        "cell": 0
+      }
+    ],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "ambush": {
+    "seq": 1,
+    "turn": 3,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 7,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 3,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 5,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      }
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 2,
+        "facing": "Right",
+        "hp": 4,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 3,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        }
+      },
+      {
+        "kind": "Ashigaru",
+        "cell": 4,
+        "facing": "Left",
+        "hp": 4,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 3,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false
+        }
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 3,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "FreePlay",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 2,
+        "charged": false
+      },
+      {
+        "attack": {
+          "name": "Arrow",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 3,
+          "range": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 2,
+        "charged": false
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "CoolUp",
+      "MassCurse",
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 3,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    }
+  },
+  "monk3": {
+    "seq": 1,
+    "turn": 4,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 7,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Monk",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 5,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SharpTurnSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "freeFlipUsed": false
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 3,
+        "maxHp": 3,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 3,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        }
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 3,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 3,
+        "charged": false
+      }
+    ],
+    "skills": [
+      {
+        "name": "TwoFacedDancer",
+        "level": 1
+      }
+    ],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    }
+  },
+  "volleyFalse": {
+    "seq": 30,
+    "turn": 11,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 7,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 3,
+        "charged": true
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "Barricade",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 5,
+        "maxHp": 5,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        },
+        "inanimate": true
+      },
+      {
+        "kind": "BaruBoss",
+        "cell": 2,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Volley",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": false
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "previousPattern": 2,
+          "firstTurn": false,
+          "corrupted": false,
+          "lastTilePlayed": "Volley"
+        },
+        "pattern": 3
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "litCells": null,
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "volleyTrue": {
+    "seq": 30,
+    "turn": 11,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 7,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 6,
+      "facing": "Left",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 3,
+        "charged": true
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "BaruBoss",
+        "cell": 4,
+        "facing": "Right",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Volley",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": false
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "previousPattern": 2,
+          "firstTurn": false,
+          "corrupted": false,
+          "lastTilePlayed": "Volley"
+        },
+        "pattern": 3
+      },
+      {
+        "kind": "Barricade",
+        "cell": 5,
+        "facing": "Right",
+        "hp": 5,
+        "maxHp": 5,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        },
+        "inanimate": true
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "litCells": null,
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "bombFalse": {
+    "seq": 30,
+    "turn": 11,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 7,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 1,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 3,
+        "charged": true
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "Barricade",
+        "cell": 2,
+        "facing": "Left",
+        "hp": 5,
+        "maxHp": 5,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        },
+        "inanimate": true
+      },
+      {
+        "kind": "BaruBoss",
+        "cell": 3,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Wait",
+        "queue": [
+          {
+            "name": "Volley",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": false
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "previousPattern": 2,
+          "firstTurn": false,
+          "corrupted": false,
+          "lastTilePlayed": "Volley"
+        },
+        "pattern": 3
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [
+      {
+        "damage": 3,
+        "owner": 0,
+        "effect": "None",
+        "groups": [
+          [
+            0,
+            1
+          ]
+        ],
+        "heals_boss": false
+      }
+    ],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "litCells": null,
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "bombTrue": {
+    "seq": 30,
+    "turn": 11,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 7,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 5,
+      "facing": "Left",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 3,
+        "charged": true
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "BaruBoss",
+        "cell": 3,
+        "facing": "Right",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Wait",
+        "queue": [
+          {
+            "name": "Volley",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": false
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "previousPattern": 2,
+          "firstTurn": false,
+          "corrupted": false,
+          "lastTilePlayed": "Volley"
+        },
+        "pattern": 3
+      },
+      {
+        "kind": "Barricade",
+        "cell": 4,
+        "facing": "Right",
+        "hp": 5,
+        "maxHp": 5,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        },
+        "inanimate": true
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [
+      {
+        "damage": 3,
+        "owner": 0,
+        "effect": "None",
+        "groups": [
+          [
+            5,
+            6
+          ]
+        ],
+        "heals_boss": false
+      }
+    ],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "litCells": null,
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "Shinobi_None_prev": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Shinobi",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 2,
+        "charged": false
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "Shinobi_SmokeBomb_prev": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Shinobi",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false,
+          "prevAttack": 15
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 2,
+        "charged": false
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "Shinobi_Shuriken_prev": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Shinobi",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Wait",
+        "queue": [],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false,
+          "prevAttack": 18
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 2,
+        "charged": false
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "Nobu_Unknown": {
+    "seq": 30,
+    "turn": 12,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "NobunagaBoss",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Spear",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": false,
+            "directional": true
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false,
+          "corrupted": false
+        }
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "nobunagaHpLastTurn": 1,
+    "litCells": null,
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "NobuOn": {
+    "seq": 30,
+    "turn": 12,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "NobunagaBoss",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Spear",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": false,
+            "directional": true
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false,
+          "corrupted": false
+        }
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "nobunagaHpLastTurn": 1,
+    "litCells": [
+      1
+    ],
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "NobuOff": {
+    "seq": 30,
+    "turn": 12,
+    "room": "BossRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [
+        {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        }
+      ],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": [
+        0
+      ]
+    },
+    "enemies": [
+      {
+        "kind": "NobunagaBoss",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 30,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Spear",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1,
+              2
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": false,
+            "directional": true
+          }
+        ],
+        "traits": [],
+        "elite": "None",
+        "memory": {
+          "firstTurn": false,
+          "corrupted": false
+        }
+      }
+    ],
+    "wave": null,
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "AttackQueueTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [],
+    "potionSlots": 3,
+    "potionCount": 0,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": false,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "nobunagaHpLastTurn": 1,
+    "litCells": [
+      3
+    ],
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "UnknownEffect": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "PlayTile",
+        "queue": [],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "tileEffectToPlay": "1702099"
+        },
+        "tileToPlay": "Katana"
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "UnknownQueue": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "1702099",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "vanilla",
+      "active": 0,
+      "other": 0,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "mod": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "modded",
+      "active": 1,
+      "other": 1,
+      "incomplete": false,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  },
+  "incomplete": {
+    "seq": 30,
+    "turn": 12,
+    "room": "WaveRoom",
+    "autoDepth": 12,
+    "sidestepUnqueue": 1,
+    "cells": 5,
+    "inCamp": false,
+    "coins": 0,
+    "hero": {
+      "kind": "Wanderer",
+      "cell": 0,
+      "facing": "Right",
+      "hp": 1,
+      "maxHp": 7,
+      "action": "Wait",
+      "queue": [],
+      "shield": false,
+      "special": {
+        "name": "SwapSpecialMove",
+        "cooldown": 3,
+        "charge": 0,
+        "charged": false
+      },
+      "queueDeckIndices": []
+    },
+    "enemies": [
+      {
+        "kind": "Ashigaru",
+        "cell": 1,
+        "facing": "Left",
+        "hp": 1,
+        "maxHp": 4,
+        "shield": false,
+        "action": "Attack",
+        "queue": [
+          {
+            "name": "Katana",
+            "value": 2,
+            "baseValue": 2,
+            "cooldown": 2,
+            "range": [
+              1
+            ],
+            "effect": "None",
+            "tileEffect": "None",
+            "closestTargetOnly": true,
+            "directional": true
+          }
+        ],
+        "traits": [
+          "Heavy"
+        ],
+        "elite": "Heavy",
+        "memory": {
+          "firstTurn": false,
+          "lastTilePlayed": "Katana"
+        }
+      }
+    ],
+    "wave": {
+      "number": 1,
+      "total": 1,
+      "isLast": true,
+      "turnsUntilNext": 0
+    },
+    "tiles": [
+      {
+        "attack": {
+          "name": "Katana",
+          "value": 2,
+          "baseValue": 2,
+          "cooldown": 2,
+          "range": [
+            1
+          ],
+          "effect": "None",
+          "tileEffect": "None",
+          "closestTargetOnly": true,
+          "directional": true
+        },
+        "where": "HandTileContainer",
+        "turnsBeforeCharged": 0,
+        "charged": true
+      }
+    ],
+    "skills": [],
+    "potions": [
+      "Shield"
+    ],
+    "potionSlots": 3,
+    "potionCount": 1,
+    "groundItems": [],
+    "traps": [],
+    "hazards": [],
+    "runtime": {
+      "profile": "unknown",
+      "active": 0,
+      "other": 0,
+      "incomplete": true,
+      "features": []
+    },
+    "encounter": {
+      "higherHp": false,
+      "lowerDrops": false,
+      "eliteEnabled": true,
+      "corruptEnabled": false,
+      "killStreak": 0
+    },
+    "combatEpoch": 3,
+    "progression": {
+      "day": 4
+    }
+  }
+}

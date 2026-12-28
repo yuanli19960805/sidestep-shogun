@@ -13,7 +13,7 @@ from sources import CORE, PLUGINS
 GAME = "ShogunShowdown.exe"
 DATA = "ShogunShowdown_Data/Managed"
 REFERENCES = ("mscorlib", "netstandard", "System", "System.Core", "UnityEngine",
-              "UnityEngine.CoreModule", "UnityEngine.UI", "Unity.InputSystem", "Assembly-CSharp")
+              "UnityEngine.CoreModule", "UnityEngine.IMGUIModule", "UnityEngine.UI", "Unity.InputSystem", "Assembly-CSharp")
 STEAM_ID = "2084000"
 PS = Path(os.environ.get("SystemRoot", "")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
 CSC = Path(os.environ.get("SystemRoot", "")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"

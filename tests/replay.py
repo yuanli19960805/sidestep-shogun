@@ -38,6 +38,9 @@ def snapshots(stream, limit):
 
 
 def check_budget(cb, engine, result):
+    if hasattr(result, "selection") and result.attempts != (
+            result.primary + result.siblings + result.review + result.extension + result.dice_trials):
+        raise ValueError("Route counters do not balance")
     if result.repeated or not 0 < result.attempts <= result.budget:
         raise ValueError("Invalid main search budget or non-empty history")
     unit = getattr(engine, "route_unit", None)
@@ -112,6 +115,19 @@ def consequence(cb, row, action):
         return None
     if action[0] == 4 and row["tiles"][action[1]].get("attack", {}).get("tileEffect") == "FreePlay":
         return None
+    parsed = prepare_board(cb, row)
+    if parsed is None:
+        return None
+    state, options = parsed
+    board, event = cb.get_search().inspect(state, cb.MoveCode(*action), **options)
+    if board.invalid or board.chance_count or board.unknown & ~1:
+        return None
+    if cb.MOVE[action[0]] == "Flip" and board.free_flip_used:
+        return None
+    return [int(board.units[0].hp <= 0), event.revived, getattr(event, "hits", 0), event.lost, event.shield_breaks]
+
+
+def prepare_board(cb, row):
     state = cb.state_from_log(row)
     for enemy in state.enemies:
         for queued in enemy.queue:
@@ -126,12 +142,120 @@ def consequence(cb, row, action):
         return None  # An older referee cannot resolve this mod's rules.
     if hasattr(cb, "observed_sato_tile"):
         options["last_sato_tile"] = cb.observed_sato_tile(row, state)
-    board, event = cb.get_search().inspect(state, cb.MoveCode(*action), **options)
-    if board.invalid or board.chance_count or board.unknown & ~1:
-        return None
-    if cb.MOVE[action[0]] == "Flip" and board.free_flip_used:
-        return None
-    return [int(board.units[0].hp <= 0), event.revived, getattr(event, "hits", 0), event.lost, event.shield_breaks]
+    return state, options
+
+
+def stock(cb, board):
+    return [name for i, name in enumerate(cb.POTION) if i for _ in range(board.stock[i])]
+
+
+def follow(cb, row, first, limit=48):
+    """Replay the commitment, then solve each observed board afresh in the same simulator.
+
+    No wire commands are issued. Stop at unobserved draws, including D6, instead of
+    inventing a continuation. This mode deliberately discards prior route hints.
+    """
+    trace = []
+    def finish(reason, score=None):
+        return dict(stop=reason, steps=trace, score=score)
+
+    if first is None or not hasattr(cb, "authorization_reason"):
+        return finish("unavailable")
+    cb.validate_snapshot(row)
+    state, options = prepare_board(cb, row)
+    data = cb.encode(state, **options)
+    engine = cb.get_search()
+    engine.history = cb.CombatHistory()
+    seen = set()
+    turns = doses = hits = lost = revivals = shields = loads = 0
+    for step in range(limit):
+        before = data.board
+        key = hashlib.blake2s(bytes(data)).hexdigest()
+        if key in seen:
+            return finish("cycle")
+        seen.add(key)
+        if not step:
+            dose, action = first["dose"], first["action"]
+        else:
+            # This is a new device input, never a suffix of the old forecast.
+            result = engine.search(data)
+            check_budget(cb, engine, result)
+            p = result.best
+            if (cb.authorization_reason(result, p) != result.selection.reason
+                    or not cb.valid_doses(p, stock(cb, before))):
+                return finish("invalidSelection")
+            dose = cb.POTION[p.potion]
+            m = p.actions[0]
+            action = None if dose else [m.kind, m.a, m.b, m.c]
+        if bool(dose) == bool(action):
+            return finish("invalidCommitment")
+        if dose:
+            if dose not in stock(cb, before):
+                return finish("missingItem")
+            code = cb.POTION.index(dose)
+            if code == cb.DICE or (data.duel.bonus & 4 and
+                                    (before.living.consumed < 0 or before.living.consumed % 2)):
+                return finish("observationRequired")
+            move = cb.MoveCode(-1, -1, -1, -1)
+            doses += 1
+        else:
+            if (len(action) != 4 or action[0] not in (0, 1, 2, 3, 4, 5, 8)
+                    or any(i < -1 or i >= before.tiles_count for i in action[1:])
+                    or action[0] in (4, 5, 8) and action[1] < 0):
+                return finish("unsupportedAction")
+            code, move = 0, cb.MoveCode(*action)
+            queued = before.queue[:before.queued]
+            if action[0] == 4:
+                loads += 1
+            if action[0] == 5:
+                slots = [i for i in action[1:] if i >= 0]
+                if len(set(slots)) != len(slots):
+                    return finish("invalidOrder")
+                loads += sum(i not in queued for i in slots)
+        board, event = engine.inspect(data, move, potion=code)
+        if board.invalid or board.consumptions != int(bool(dose)):
+            return finish("invalidTransition")
+        paid = not dose and not (move.kind == 8 or move.kind == 3 and board.free_flip_used
+                                 or move.kind == 4 and before.tiles[move.a].free_play)
+        turns += int(paid)
+        revivals += event.revived
+        hits += event.hits
+        lost += event.lost
+        shields += event.shield_breaks
+        hero = board.units[0]
+        trace.append(dict(snapshot=key, step=step + 1, turn=row["turn"] + turns, paidTurns=turns,
+                          command=dose or cb.MOVE[move.kind], action=action, hp=hero.hp,
+                          shield=bool(hero.shield), inventory=stock(cb, board),
+                          hits=hits, hpLost=lost, revivals=revivals, shieldBreaks=shields))
+        if (board.unknown or board.chance_count or board.sampled or board.uncertain_loot
+                or board.lights_guessed or board.latent):
+            return finish("observationRequired")
+        if hero.hp <= 0 or board.won:
+            score = [int(hero.hp <= 0), revivals, hits, lost, doses, shields, len(trace), loads, turns]
+            return finish("death" if hero.hp <= 0 else "win", score)
+        if board.wave_landed:
+            return finish("waveBoundary")
+        # Clear only per-forecast counters. Preserve actual charges, statuses,
+        # attacked slots, free actions and the current inventory.
+        for attr in ("collected", "picked_mask", "first_item", "first_cell", "acquired_value",
+                     "opened_slot", "spent_value", "trade", "consumptions", "statue_space"):
+            setattr(board, attr, 0)
+        for unit in board.units[:board.count]:
+            unit.moved = 0
+        data.board = board
+    return finish("commandLimit")
+
+
+def compare_fights(a, b):
+    if a is None or b is None:
+        return "unresolved"
+    if a[0] and b[0]:
+        # Do not spend to move a loss further into the future.
+        a, b = (a[4], -a[8]), (b[4], -b[8])
+    elif not a[0] and not b[0] and a[1] == b[1] and any(a[2:4]) and any(b[2:4]):
+        # Partial mitigation alone is not worth an additional item.
+        a, b = (a[4], a), (b[4], b)
+    return "better" if b < a else "worse" if b > a else "tie"
 
 
 def adjudicate(cb, rows):
@@ -142,8 +266,13 @@ def adjudicate(cb, rows):
         elif (left["dose"], left["action"]) == (right["dose"], right["action"]):
             results.append("same")
         elif left["dose"] or right["dose"]:
-            # A potion requires a fresh decision before the next command.
-            results.append("reviewPotion")
+            # Compare two actual outcomes under one fixed continuation policy.
+            try:
+                a = follow(cb, row, left)
+                b = follow(cb, row, right)
+                results.append(compare_fights(a["score"], b["score"]))
+            except (ValueError, KeyError, RuntimeError):
+                results.append("unresolved")
         else:
             a = consequence(cb, row, left["action"])
             b = consequence(cb, row, right["action"])
@@ -154,10 +283,31 @@ def adjudicate(cb, rows):
     return results
 
 
+def trace_cases(cb, rows):
+    traces = []
+    for row in rows:
+        first, = recommend(cb, [row])
+        traces.append(follow(cb, row, first))
+    return traces
+
+
+def trace_main(argv):
+    parser = argparse.ArgumentParser(description="Trace synthetic cases one commitment at a time")
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("names", nargs="+")
+    args = parser.parse_args(argv)
+    cases = json.loads(Path(__file__).with_name("cases.json").read_bytes())
+    if not set(args.names) <= cases.keys():
+        parser.error("known cases: " + ", ".join(cases))
+    traces = separate(args.runtime.resolve(), "trace", [cases[k] for k in args.names])
+    print(json.dumps(dict(zip(args.names, traces)), indent=2))
+    return int(any(t["score"] is None for t in traces))
+
+
 def child(mode, directory):
     sys.path.insert(0, str(directory / "solver"))
     import cuda_backend as cb
-    task = {"policy": recommend, "referee": adjudicate}[mode]
+    task = {"policy": recommend, "referee": adjudicate, "trace": trace_cases}[mode]
     print(json.dumps(task(cb, json.load(sys.stdin))))
 
 
@@ -189,7 +339,7 @@ def main():
     old, new = args.reference.resolve(), args.candidate.resolve()
     a = separate(old, "policy", rows)
     b = separate(new, "policy", rows)
-    summary = separate(old, "referee", list(zip(rows, a, b)))
+    summary = separate(new, "referee", list(zip(rows, a, b)))
     print("盤面數", len(rows), "真實戰鬥場數未計算")
     for label, data in (("基準", a), ("候選", b)):
         totals = {k: sum(v[k] for v in data if v) for k in
@@ -199,12 +349,12 @@ def main():
         print(label, totals)
     print("首步比較", dict(Counter(summary)))
     for row, verdict in zip(rows, summary):
-        if verdict in ("worse", "reviewPotion", "unresolved", "unavailable"):
+        if verdict in ("worse", "unresolved", "unavailable"):
             print("需複查", row.get("seq"), verdict)
     missing = any(x is None or x["covered"] != x["available"] for x in a + b)
     if missing or "worse" in summary:
         return 1
-    if set(summary) & {"reviewPotion", "unresolved"}:
+    if "unresolved" in summary:
         return 2
     return 0
 
@@ -212,5 +362,7 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--child":
         child(sys.argv[2], Path(sys.argv[3]))
+    elif sys.argv[1:2] == ["--trace"]:
+        raise SystemExit(trace_main(sys.argv[2:]))
     else:
         raise SystemExit(main())

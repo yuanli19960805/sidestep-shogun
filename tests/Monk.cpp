@@ -1,25 +1,7 @@
 // CPU only. Use the solver directory from the assembled source tree.
 // clang++ -std=c++14 -I solver tests/Monk.cpp -o monk_test
-#define __device__
-#define __global__
-#define __noinline__
-#define __shared__ static
-#define __syncthreads()
-#define __popc __builtin_popcount
-#define __ffs __builtin_ffs
-#define __expf __builtin_expf
-#define __longlong_as_double(bits) __builtin_bit_cast(double, (long long)(bits))
-static int __clz(unsigned n) { return n ? __builtin_clz(n) : 32; }
-struct Dim { int x; };
-static Dim blockIdx={0},threadIdx={0},blockDim={1};
-template<class T> static T atomicAdd(T* p,T n) { T old=*p; *p+=n; return old; }
-template<class T> static void atomicMin(T* p,T n) { if (*p>n) *p=n; }
-template<class T> static void atomicMax(T* p,T n) { if (*p<n) *p=n; }
-template<class T> static T atomicExch(T* p,T n) { T old=*p; *p=n; return old; }
-#include "cuda_search.cu"
+#include "Device.hpp"
 
-extern "C" int printf(const char*,...);
-#define CHECK(test) do { if (!(test)) { printf("Monk.cpp line %d failed: %s\n",__LINE__,#test); return 1; } } while (0)
 
 static Request request;
 static Work work;
@@ -71,9 +53,10 @@ static int chain(int hp) {
             const Plan& result=work.rows[1];
             CHECK(result.length==2*MAIN_LIMIT && !result.turns && unhurt(result));
             CHECK(!result.complete && !result.clear && result.boundary && result.model_unknown==512);
-            CHECK(!solved_unhurt(result) && rescue_comparable(result,out.best));
-            rescue_adopt(out,result);
-            CHECK(out.risk.improved && out.best.actions[0].kind==FLIP);
+            CHECK(!solved_unhurt(result) && finish_backed(result));
+            out.compared_depth=MAIN_LIMIT;
+            offer(out,out.best); offer(out,result); select_policy(out);
+            CHECK(!out.best.lost && out.best.actions[0].kind==FLIP);
             return 0;
         }
         Events ev={};

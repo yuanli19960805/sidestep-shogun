@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 F9_DEPTH = 12  # Request and reply slot. The primary search uses 12 paid turns.
-CUDA_VERSION = "CUDA 10.1.1"
+CUDA_VERSION = "CUDA 10.1.2"
 
 
 def basic():
@@ -35,14 +35,18 @@ def validate(answer, kernel, capacity):
     if (not isinstance(stats.get("hybrid"), dict) or not stats["hybrid"] or
             not 0 < stats["routeAttempts"] <= stats["targetTotal"] == capacity):
         raise RuntimeError("主搜尋的試算結果與顯卡路線上限不符。")
-    # The baseline can succeed even if the policy graph could not be allocated.
-    proof = stats.get("mirror")
-    if not isinstance(proof, dict) or proof.get("stop") == "deviceMemory":
-        raise RuntimeError("明鏡搜尋未啟動。請關閉其他占用顯示記憶體的程式後重試。")
-    if (proof.get("status") != "proven" or proof.get("verifiedExemplar") is not True or
-            proof.get("hitBound") != 0 or proof.get("worstPaid") != 1 or
-            not isinstance(proof.get("rootMoves"), int) or proof["rootMoves"] < 1):
-        raise RuntimeError("明鏡未能驗證範例盤面的一回合無傷解，已停止安裝。")
+    plan = meta["depths"][str(F9_DEPTH)][0]
+    ledger = stats.get("routes") or {}
+    if (not stats["hybrid"].get("hardware", {}).get("maxUnits") == 1 or
+            set(ledger) != {"primary", "siblings", "review", "extension", "dice_trials"} or
+            any(type(v) is not int or v < 0 for v in ledger.values()) or
+            sum(ledger.values()) != stats["routeAttempts"] or
+            (stats.get("selection") or {}).get("reason") != "save"):
+        raise RuntimeError("GPU 搜尋的預算或選擇理由不符。")
+    if (plan.get("zeroUseUnhurtWin") != "found" or plan.get("modeledUnhurtWin") is not True or
+            (plan.get("turns"), plan.get("uses"), plan.get("hits"), plan.get("hpLost")) != (1, 0, 0, 0)
+            or plan.get("potion") or any(line.startswith("POTION ") for line in lines)):
+        raise RuntimeError("未能驗證範例盤面的一回合零消耗無傷解，已停止安裝。")
     return meta
 
 

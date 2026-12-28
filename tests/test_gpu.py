@@ -16,6 +16,10 @@ else:
     solver = None
 
 
+def case(name):
+    return json.loads((ROOT / "tests/cases.json").read_bytes())[name]
+
+
 def flank():
     row = basic()
     hero = row["hero"]
@@ -113,23 +117,19 @@ def auto(row, *, reset=True):
             device.sm_count, blocks, solver.BLOCK_THREADS, device.slots, unit):
         raise AssertionError(hw)
     limit, attempts = stats["targetTotal"], stats["routeAttempts"]
-    short = hw["mode"] == "shortFinish"
-    if short:
-        proof = stats["mirror"]
-        if not (proof["mode"] == "shortFinish" and proof["status"] == "proven"
-                and proof["verifiedExemplar"] and proof["policyFirstApplied"]
-                and zero and best["hits"] == best["shieldBreaks"] == 0
-                and hw["maxUnits"] == 1 and attempts == 1
-                and extra["stopReason"] == "shortFinish" and not extra["passes"]
-                and (proof["worstCommands"], proof["worstEquips"], proof["worstPaid"])
-                == (best["commands"], best["loads"], best["turns"])):
-            raise AssertionError((proof, best, extra))
+    issued = [line for line in response.splitlines() if line.startswith(("BEST ", "POTION "))]
+    if (len(issued) != 1 or issued[0].startswith("POTION ") != bool(best["potion"])
+            or ("mirror" in stats) or not stats["selection"]["requiresNewSnapshot"]
+            or set(stats["routes"]) != {"primary", "siblings", "review", "extension", "dice_trials"}
+            or attempts != sum(stats["routes"].values()) or stats["stages"][0]["allowPotions"]
+            or [x["name"] for x in stats["stages"]] != ["zero", "rescue", "review"]):
+        raise AssertionError((issued, stats["selection"], stats["routes"]))
     if not (unit == solver.hardware_unit(device.sm_count, tuple(device.active_blocks.values()), device.slots)
             and hw["maxUnits"] == 1 and limit == h["routeLimit"] == unit
-            and (short or hw["mode"] == "normal")
+            and hw["mode"] == "normal"
             and extra["baselineBudget"] == unit
             and extra["passes"] == extra["transitions"] == h["dangerEdges"] == 0
-            and (short or stats["comparisonDepth"] in (12, 16))
+            and stats["comparisonDepth"] in (12, 16)
             and 0 < extra["baselineAttempts"] <= extra["baselineBudget"]
             and extra["baselineAttempts"] <= attempts <= limit
             and stats["budgetUnused"] == limit - attempts
@@ -140,6 +140,51 @@ def auto(row, *, reset=True):
 
 @unittest.skipIf(solver is None, "Run this file directly with a runtime directory")
 class Host(unittest.TestCase):
+    def test_shield_requires_an_identical_paid_opening(self):
+        report = solver.SearchReport()
+        report.compared_depth = 12
+        z, p = report.baseline, report.best
+        for line in (z, p):
+            line.length = line.turns = 12
+            line.actions[0] = solver.MoveCode(4, 2, -1, -1)
+            line.first_paid = line.alive = 1
+            line.covered, line.split, line.span, line.samples = 3, 2, 4, 4
+        z.lost = z.first_lost = 2
+        p.potion, p.intact = solver.SHIELD, 3
+        p.uses = p.first_shield_breaks = p.shield_breaks = p.dose_at = 1
+        self.assertTrue(solver.protects_window(report, p))
+        self.assertFalse(solver.prepared_after_dose(p))
+        for obj, key, value in ((p, "first_paid", 0), (z, "first_paid", 0),
+                                (p, "intact", 2), (p, "covered", 2), (p, "split", 1),
+                                (z, "samples", 3), (p, "samples", 3), (z, "model_unknown", 8),
+                                (p.actions[0], "a", 1), (report.selection, "zero_intact", 1)):
+            original = getattr(obj, key)
+            setattr(obj, key, value)
+            self.assertFalse(solver.protects_window(report, p), key)
+            setattr(obj, key, original)
+
+    def test_overdue_wave_does_not_disguise_a_loop(self):
+        history = solver.CombatHistory()
+        data, plan = solver.Input(), solver.Plan()
+        plan.length = 1
+
+        def note(seq, wave):
+            data.board.wave = wave
+            history.note_command(dict(seq=seq, turn=seq), data, plan)
+            self.assertEqual(data.board.wave, wave)
+
+        data.board.units[0].hp = 3
+        note(1, 1)
+        note(2, 0)
+        note(2, 0)  # A second solve of a single frame is not a move.
+        data.board.units[0].hp = 2
+        note(3, -1)
+        data.board.units[0].hp = 3
+        note(4, -2)
+        with self.assertRaisesRegex(solver.CudaUnavailable, "repeated identical"):
+            note(5, -3)
+        self.assertEqual(data.board.wave, -3)
+
     def check_layout(self, slots):
         # Inspect types without allocating the entire device buffer.
         fields = dict(solver.output_layout(slots)._fields_)
@@ -152,8 +197,7 @@ class Host(unittest.TestCase):
 
     def test_storage_and_occupancy(self):
         gib = 1 << 30
-        self.assertEqual((solver.MIRROR_NODES, solver.MIRROR_EDGES, solver.MIRROR_ARCS),
-                         (24_576, 147_456, 1_572_864))
+        self.assertEqual(len(solver.Output().by_window), solver.MAIN_LIMIT + 1)
         for sms, total, free, slots in ((8, 8, 6, 4096), (24, 8, 6, 8192), (64, 8, 6, 16384),
                                         (128, 24, 20, 32768), (128, 24, 1, 8192), (128, 2, 2, 8192)):
             with self.subTest(sms=sms, total=total, free=free):
@@ -187,6 +231,162 @@ class Host(unittest.TestCase):
                 self.assertLessEqual(unit, size)
         for slots in (65536, solver.MAX_SLOTS):
             self.check_layout(slots)
+
+    def test_continuation_context_and_limits(self):
+        row = {"combatEpoch": 3, "potions": ["Edamame", "Shield"], "coins": 10,
+               "enemies": [{"memory": {"actorId": 9}}]}
+        original = solver.continuation_context(row)
+        for diff in ({"combatEpoch": 4}, {"coins": 11}, {"potions": ["Shield", "Edamame"]},
+                     {"groundItems": [{"cell": 3}]}, {"enemies": [{"memory": {"actorId": 12}}]}):
+            self.assertNotEqual(original, solver.continuation_context({**row, **diff}))
+        line = solver.Plan()
+        line.alive = 1
+        line.length = 4
+        line.arrival = 2*512+3
+        self.assertTrue(solver.prepared_route(line))
+        for field in ("shield_breaks", "first_pickups", "uses", "potion", "sampled_events",
+                      "reply_partial", "lost", "hits", "revived"):
+            setattr(line, field, 1)
+            self.assertFalse(solver.prepared_route(line), field)
+            setattr(line, field, 0)
+        line.split = 4
+        line.samples = line.span = 2
+        self.assertTrue(solver.prepared_route(line))
+        line.split = 3
+        self.assertFalse(solver.prepared_route(line))
+        line.split = 4
+        line.samples = 1
+        self.assertFalse(solver.prepared_route(line))
+
+    def test_a_completed_fight_is_protected_after_turn_three(self):
+        r = solver.SearchReport()
+        r.compared_depth = 12
+        z, p = r.baseline, r.best
+        r.selection.mixed_target = 1
+        z.alive = z.hits = z.lost = z.complete = 1
+        z.length = z.turns = z.covered = 4
+        p.potion = p.alive = p.uses = 1
+        p.length = p.turns = p.covered = 12
+        self.assertIsNone(solver.authorization_reason(r, p))
+        p.complete = 1
+        self.assertEqual(solver.authorization_reason(r, p), 1)
+
+    def test_forced_opening_can_save_hp_in_a_won_fight(self):
+        r = solver.SearchReport()
+        r.compared_depth = 12
+        r.selection.forced_hit = r.selection.mixed_target = 1
+        z, p = r.baseline, r.best
+        for line in (z, p):
+            line.alive = line.complete = line.first_paid = 1
+            line.length = line.turns = line.covered = 12
+        z.first_lost = z.first_hits = 1
+        z.lost, z.hits = 3, 2
+        p.potion, p.lost = solver.SHIELD, 2
+        p.first_shield_breaks = p.shield_breaks = p.hits = p.uses = 1
+        self.assertEqual(solver.authorization_reason(r, p), 1)
+        for field, value in (("complete", 0), ("first_lost", 1), ("lost", 3),
+                             ("uses", 2), ("revived", 1), ("model_unknown", 8)):
+            original = getattr(p, field)
+            setattr(p, field, value)
+            self.assertIsNone(solver.authorization_reason(r, p), field)
+            setattr(p, field, original)
+        r.selection.zero_intact = 1
+        self.assertIsNone(solver.authorization_reason(r, p))
+
+    def test_local_survival_requires_a_paid_turn_and_audited_reply(self):
+        r = solver.SearchReport()
+        r.compared_depth = 12
+        z, p, s = r.baseline, r.best, r.selection
+        z.length = z.turns = z.covered = z.lost = z.hits = 1
+        p.length = p.potion = p.alive = p.uses = p.turns = p.covered = p.checkpoint = 1
+        p.first_lost = p.lost = 2
+        s.immediate = s.emergency = s.mixed_target = 1
+        s.rescue_checks = r.review = 9
+        s.rescue_outcomes = 6
+        self.assertEqual(solver.authorization_reason(r, p), 4)
+        for obj, field, value in ((z, "alive", 1), (z, "turns", 2), (z, "split", 1),
+                                  (p, "alive", 0), (p, "collected", 1), (p, "turns", 0),
+                                  (p, "potion", solver.DICE), (p, "uses", 2), (p, "model_unknown", 2),
+                                  (s, "immediate", 0), (s, "rescue_outcomes", 0),
+                                  (s, "rescue_checks", 8), (r, "review", 8)):
+            old = getattr(obj, field)
+            setattr(obj, field, value)
+            self.assertIsNone(solver.authorization_reason(r, p), field)
+            setattr(obj, field, old)
+
+        # The item changes the support of the draw. Both sets must close.
+        z.split = p.split = 1
+        z.span = z.samples = 7
+        p.span = p.samples = 6
+        s.rescue_checks = 19
+        s.lethal_checks = 185
+        r.review = 204
+        self.assertEqual(solver.authorization_reason(r, p), 4)
+        for obj, field in ((z, "samples"), (p, "samples"), (r, "review")):
+            setattr(obj, field, getattr(obj, field) - 1)
+            self.assertIsNone(solver.authorization_reason(r, p), field)
+            setattr(obj, field, getattr(obj, field) + 1)
+        s.lethal_checks = 0
+        self.assertIsNone(solver.authorization_reason(r, p))
+
+    def test_after_dose_prefix_requires_one_item_and_no_early_reveal(self):
+        p = solver.Plan()
+        p.length = 5
+        p.potion = p.uses = p.alive = 1
+        p.safe_paid = 2
+        self.assertTrue(solver.prepared_after_dose(p))
+        p.split = p.samples = p.span = 2
+        self.assertTrue(solver.prepared_after_dose(p))
+        for name, changed in (("uses", 2), ("split", 1), ("samples", 1), ("safe_paid", 0),
+                              ("collected", 1), ("reply_partial", 1), ("potion", solver.DICE)):
+            saved = getattr(p, name)
+            setattr(p, name, changed)
+            self.assertFalse(solver.prepared_after_dose(p), name)
+            setattr(p, name, saved)
+        p.before[1] = 2
+        self.assertFalse(solver.prepared_after_dose(p))
+
+    def test_packed_cost_agrees_with_reply_and_reroll_order(self):
+        p = solver.Plan()
+        p.alive = 1
+        p.hits = p.lost = 2
+        p.response = 3 << 16 | 1 << 8 | 1
+        self.assertEqual(solver.protected_risk(p), (0, 0, 3, 1, 1))
+        self.assertEqual(solver.reply_cost(p.response), dict(dead=False, revivals=0, hpLost=3, hits=1, shieldBreaks=1))
+        self.assertEqual(solver.dice_risk(3 << 8 | 1), (3, 1))
+        self.assertEqual(solver.dice_risk(solver.DICE_DEATH | 7 << 8 | 4), (2055, 4))
+        p.response = 0
+        p.light_cost = 1023 << 16 | 254 << 8
+        self.assertEqual(solver.protected_risk(p), (0, 0, 1023, 255, 0))
+
+    def test_device_selection_never_crosses_architecture_family(self):
+        # Host-only arithmetic. No driver load or secondary compilation.
+        for sm, native in ((100, 100), (103, 100), (120, 120), (121, 120)):
+            selected = solver.choose_device([(0, 0, "candidate", sm, 32 << 30)], (61, 86, 100, 120))
+            self.assertEqual(selected[-1], str(native))
+        with self.assertRaises(solver.CudaUnavailable):
+            solver.choose_device([(0, 0, "candidate", 120, 32 << 30)], (61, 86, 100))
+
+    def test_fresh_continuation_retains_only_equal_cost_wins(self):
+        report = solver.SearchReport()
+        report.hybrid.checked = report.hybrid.warm = 1
+        for route, slot in ((report.certified, 2), (report.best, 4)):
+            route.length = route.turns = 6
+            route.alive = route.complete = 1
+            route.actions[0].kind = 4
+            route.actions[0].a = slot
+        report.best.continued = 1
+        self.assertEqual(solver.guard_decision(report).actions[0].a, 4)
+        report.hybrid.checked = 0
+        self.assertEqual(solver.guard_decision(report).actions[0].a, 2)
+        report.hybrid.checked = 1
+        for field in ("shield_breaks", "hits", "lost", "revived", "reply_partial",
+                      "model_unknown", "turns", "length", "policy_equips"):
+            report.best = report.certified
+            report.best.continued = 1
+            report.best.actions[0].a = 4
+            setattr(report.best, field, getattr(report.best, field) + 2)
+            self.assertEqual(solver.guard_decision(report).actions[0].a, 2, field)
 
     def test_saved_win_survives_item_override(self):
         for code, name in enumerate(solver.POTION[1:], 1):
@@ -235,6 +435,20 @@ class Host(unittest.TestCase):
         plan.before[1] = 1
         with self.assertRaises(solver.CudaUnavailable):
             solver.guard_decision(report)
+
+    def test_same_name_stock_and_timing(self):
+        p = solver.Plan()
+        p.length = p.uses = 2
+        p.potion = p.before[1] = solver.POTION.index("CoolUp")
+        self.assertTrue(solver.valid_doses(p, ["CoolUp", "CoolUp"]))
+        self.assertFalse(solver.valid_doses(p, ["CoolUp", "Shield"]))
+        p.before[1] = 0
+        p.uses = 1
+        later = solver.Plan.from_buffer_copy(p)
+        later.potion, later.before[1], later.delay = 0, p.potion, 1
+        self.assertLess(solver.finish_order(later), solver.finish_order(p))
+        later.length += 1
+        self.assertGreater(solver.finish_order(later), solver.finish_order(p))
 
     def test_f9_only(self):
         row = basic()
@@ -304,15 +518,13 @@ class Device(unittest.TestCase):
                 self.assertEqual((best["turns"], best["hits"], best["hpLost"]), (0, 0, 0))
                 self.assertEqual(stats["hybrid"]["unthinnedPaidTurns"], 0)
 
-    def test_short_finish_and_normal_fallback(self):
-        row = basic()
-        best, stats = auto(row)
-        self.assertEqual(stats["hybrid"]["hardware"]["mode"], "shortFinish")
+    def test_finish_and_saved_shield(self):
+        best, stats = auto(basic())
         self.assertEqual((best["commands"], best["loads"], best["turns"]), (1, 0, 1))
-        self.assertIn("untilCommands", stats["mirror"])
-        self.assertNotIn("untilPaid", stats["mirror"])
-        _, fallback = auto(exposed(True))
-        self.assertEqual(fallback["hybrid"]["hardware"]["mode"], "normal")
+        self.assertEqual(stats["selection"]["reason"], "save")
+        saved, stats = auto(case("SaveShield"))
+        self.assertEqual((saved["uses"], saved["shieldBreaks"], saved["hpLost"]), (0, 1, 0))
+        self.assertEqual(stats["stages"][1]["evaluated"], 0)
 
     def test_single_budget(self):
         for hits, shield, row in ((0, 0, basic()), (0, 1, exposed(True)), (1, 0, exposed(False))):
@@ -381,6 +593,11 @@ class Device(unittest.TestCase):
         self.assertEqual(best["line"][0], "MoveLeft")
         self.assertEqual(best["firstHpLost"], 0)
         self.assertEqual(best["firstShieldBreaks"], 1)
+        self.assertEqual(stats["selection"]["reason"], "protectWindow")
+        row["hero"]["shield"] = True
+        row.update(potions=[], potionCount=0, seq=row["seq"] + 1)
+        follow, _ = auto(row, reset=False)
+        self.assertEqual((follow["line"][0], follow["firstHpLost"], follow["uses"]), ("MoveLeft", 0, 0))
         self.assertGreater(stats["routeAttempts"], 0)
         self.assertLessEqual(stats["routeAttempts"], stats["targetTotal"])
         self.assertEqual(stats["targetTotal"], device.route_unit)
@@ -392,40 +609,74 @@ class Device(unittest.TestCase):
         row.update(seq=2, runtime=dict(profile="modded", active=1, features=["elite"]))
         self.assertIn('"profile":"modded"', solver.answer(row))
 
-    def test_mirror_reuse_preserves_proof(self):
+    def test_advance_cooldown_and_live_guard(self):
+        row = case("Delay")
         device = solver.get_search()
-        row = basic()
-        first, cold = auto(row)
-        again, warm = auto(dict(row, seq=2), reset=False)
-        self.assertEqual(first["line"], again["line"])
-        for field in ("status", "layers", "worstCommands", "worstUses", "worstShields"):
-            self.assertEqual(cold["mirror"][field], warm["mirror"][field])
-        self.assertEqual(cold["mirror"]["reusedProbes"], 0)
-        if device._mirror_spare is not None:
-            self.assertGreater(warm["mirror"]["reusedProbes"], 0)
-        _, fresh = auto(row)
-        self.assertEqual(fresh["mirror"]["reusedProbes"], 0)
+        device.history = solver.CombatHistory()
+        data = solver.encode(solver.state_from_log(row))
+        report = device.search(data, snapshot=row)
+        p = solver.guard_decision(report, row)
+        self.assertFalse(report.selection.immediate)
+        self.assertEqual((report.baseline.alive, report.baseline.turns), (0, 2))
+        self.assertEqual((solver.POTION[p.potion], p.uses, p.hits, p.turns), ("CoolUp", 1, 0, 2))
+        self.assertEqual([m.kind for m in p.actions[:p.length]], [4, 5])
+        self.assertTrue(solver.confirmed_unhurt(p))
+        self.assertFalse(solver.item_allowed(report, p, dict(row)))
+        for field in ("seq", "turn", "combatEpoch"):
+            row[field] += 1
+            self.assertFalse(solver.item_allowed(report, p, row))
+            row[field] -= 1
+        row["potions"][0] = "Shield"
+        self.assertFalse(solver.item_allowed(report, p, row))
+        row["potions"][0] = "CoolUp"
+        p.uses = 0
+        self.assertFalse(solver.item_allowed(report, p, row))
+        p.uses = 1
+        self.assertTrue(solver.item_allowed(report, p, row))
+        device.history = solver.CombatHistory()
+        self.assertFalse(solver.item_allowed(report, p, row))
 
-    def test_mirror_respects_unknown_mod_and_capacity(self):
-        row = basic()
-        _, stats = auto(row)
-        proof = stats["mirror"]
-        self.assertEqual((proof["status"], proof["worstPaid"]), ("proven", 1))
-        self.assertTrue(proof["verifiedExemplar"])
-        row["runtime"] = dict(profile="modded", active=1, other=1, features=[])
-        _, stats = auto(row)
-        self.assertEqual(stats["mirror"]["status"], "unknown")
-        self.assertFalse(stats["mirror"]["policyFirstApplied"])
-        self.assertEqual(stats["mirror"]["stop"], "unverifiedModProfile")
-        device = solver.get_search()
-        old = getattr(device, "_mirror_test", None)
-        try:
-            device._mirror_test = dict(nodes=1, edges=1)
-            _, stats = auto(basic())
-            self.assertEqual(stats["mirror"]["status"], "unknown")
-            self.assertFalse(stats["mirror"]["policyFirstApplied"])
-        finally:
-            device._mirror_test = old
+    def test_known_risks_only(self):
+        for name in ("mod", "incomplete", "UnknownEffect", "UnknownQueue", "Nobu_Unknown", "Shinobi_None_prev"):
+            with self.subTest(name=name):
+                response = solver.answer(case(name))
+                self.assertTrue(response.startswith("ERROR CUDA paused:"), response[:150])
+                self.assertFalse(any(s.startswith(("BEST ", "POTION ")) for s in response.splitlines()))
+
+    def test_reroll_requires_a_fresh_board(self):
+        row = case("control")
+        row["potions"] = ["D6"]
+        row["enemies"][0].update(traits=[], elite="None")
+        solver.get_search().history = solver.CombatHistory()
+        response = solver.answer(row)
+        commands = [s for s in response.splitlines() if s.startswith(("POTION ", "BEST ", "ORDER ", "REPLACE "))]
+        self.assertEqual(len(commands), 1, response[:200])
+        self.assertTrue(commands[0].startswith("POTION D6 "))
+        info = json.loads(next(s[9:] for s in response.splitlines() if s.startswith("ANALYSIS ")))
+        d, stats = info["dice"], info["forecasts"]
+        self.assertTrue(d["requiresObservation"] and d["used"])
+        self.assertEqual((d["outcomes"], d["checked"], d["reserved"], d["paidHorizon"]), (2, 2, 2, 1))
+        self.assertEqual(d["probabilities"], "unknown")
+        self.assertEqual(stats["routes"]["dice_trials"], 2)
+        self.assertLessEqual(sum(stats["routes"].values()), stats["targetTotal"])
+        self.assertEqual(stats["routeAttempts"], sum(stats["routes"].values()))
+        self.assertEqual(stats["selection"]["scope"], "observeAgain")
+        self.assertFalse(info["depths"][str(F9_DEPTH)][0]["modeledUnhurtWin"])
+
+    def test_baru_order(self):
+        for base in ("volley", "bomb"):
+            # The PDF mirrors the cells AND reverses the rows. Check each
+            # symmetry separately, without an extra search for the row swap.
+            for mirrored, toward in ((False, "MoveRight"), (True, "MoveLeft")):
+                with self.subTest(base=base, mirrored=mirrored):
+                    row = case(base + str(mirrored))
+                    reordered = dict(row, enemies=row["enemies"][::-1])
+                    self.assertEqual(bytes(solver.encode(solver.state_from_log(row))),
+                                     bytes(solver.encode(solver.state_from_log(reordered))))
+                    best, _ = auto(row)
+                    self.assertTrue(best["modeledUnhurtWin"])
+                    self.assertEqual((best["specialMoveSteps"], best["commands"]), ([1], 2))
+                    self.assertEqual(best["line"], [toward + " (Swap)", "Attack Katana"])
 
     def test_patience_charges_on_paid_turns(self):
         for effect, paid in (("None", 4), ("FreePlay", 3)):
@@ -443,8 +694,8 @@ class Device(unittest.TestCase):
                 best, stats = auto(row)
                 self.assertEqual(best["line"][0], "PlayTile BladeOfPatience")
                 self.assertEqual(best["hpLost"], 0)
-                self.assertEqual(stats["mirror"]["status"], "proven")
-                self.assertEqual(stats["mirror"]["worstPaid"], paid)
+                self.assertTrue(best["modeledUnhurtWin"])
+                self.assertEqual(best["turns"], paid)
 
 if __name__ == "__main__":
     unittest.main()

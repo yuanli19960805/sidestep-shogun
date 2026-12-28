@@ -10,17 +10,18 @@ public partial class StateLoggerPlugin
         "ShogunShowdownAutoplay");
     private static readonly string StartRequest = Path.Combine(ControlDirectory, "start-cuda.request");
     private static readonly string StopRequest = Path.Combine(ControlDirectory, "stop-cuda.request");
-    private bool f9Held, f9UnityHeld, f9FocusGuard, clearingRequests, quitting;
+    private bool clearingRequests, quitting;
+    private KeyLatch combatKey, runKey;
     private static bool nativeUnavailable;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
 
-    private static bool PhysicalF9(bool fallback)
+    private static bool Physical(int key, bool fallback)
     {
         if (!nativeUnavailable)
         {
-            try { return (GetAsyncKeyState(0x78) & 0x8000) != 0; }
+            try { return (GetAsyncKeyState(key) & 0x8000) != 0; }
             catch (System.DllNotFoundException) { nativeUnavailable = true; }
             catch (System.EntryPointNotFoundException) { nativeUnavailable = true; }
         }
@@ -31,6 +32,7 @@ public partial class StateLoggerPlugin
     private float nextAutomaticAction;
     private int? queuedTileTurn;
     private int queuedTileFrame;
+    private int lastSolverFrame = -1;
 
     // A paid tile may start its turn on the next frame.
     private void NoteQueuedTile(int beforeTurn, bool freePlay)
@@ -41,32 +43,42 @@ public partial class StateLoggerPlugin
         nextAutomaticAction = 0f;
     }
 
-    // Focus can change between input samples.
     private void OnApplicationFocus(bool focused)
     {
-        if (!focused) f9FocusGuard = true;
+        if (!focused) combatKey.FocusGuard = runKey.FocusGuard = true;
     }
 
-    // Latch only a held key so consecutive taps remain distinct.
-    private bool PressedF9(Keyboard keyboard)
+    // A late Unity input frame and the native key-down can describe one tap.
+    // If we regain focus with a key held, wait for release before starting.
+    private struct KeyLatch
     {
-        // Unity may freeze its last input frame when the game loses focus.
-        bool readUnity = Application.isFocused && keyboard != null;
-        bool unityDown = readUnity && keyboard[Key.F9].isPressed;
-        bool down = PhysicalF9(unityDown);
-        bool edge = readUnity && keyboard[Key.F9].wasPressedThisFrame;
-        bool released = readUnity && keyboard[Key.F9].wasReleasedThisFrame;
-        // Unity can report the same press one frame after the native poll.
-        bool newUnityPress = edge && (!f9Held || (f9UnityHeld && released));
-        // A new native press can follow a release in the same frame.
-        bool newNativePress = down && (!f9Held || (released && !unityDown));
-        bool pressed = newUnityPress || newNativePress;
-        f9Held = unityDown || (down && !(released && newUnityPress));
-        f9UnityHeld = unityDown;
-        if (!Application.isFocused) f9FocusGuard = true;
-        bool blockStart = f9FocusGuard && !autoplay;
-        if (Application.isFocused && !down && !unityDown) f9FocusGuard = false;
-        return pressed && !blockStart;
+        public bool FocusGuard;
+        private bool held, unityHeld;
+
+        public bool Pressed(Keyboard keyboard, Key key, int vk, bool canStop)
+        {
+            bool read = Application.isFocused && keyboard != null;
+            bool unity = read && keyboard[key].isPressed;
+            bool down = Physical(vk, unity);
+            bool edge = read && keyboard[key].wasPressedThisFrame;
+            bool released = read && keyboard[key].wasReleasedThisFrame;
+            bool unityPress = edge && (!held || (unityHeld && released));
+            bool nativePress = down && (!held || (released && !unity));
+            held = unity || (down && !(released && unityPress));
+            unityHeld = unity;
+            if (!Application.isFocused) FocusGuard = true;
+            bool blocked = FocusGuard && !canStop;
+            if (Application.isFocused && !down && !unity) FocusGuard = false;
+            return (unityPress || nativePress) && !blocked;
+        }
+
+        public bool StopBeforeInput(int vk)
+        {
+            if (held || !Physical(vk, false)) return false;
+            held = true;
+            unityHeld = false;
+            return true;
+        }
     }
 
     // Discard stale markers after the launcher's startup window.
@@ -103,12 +115,8 @@ public partial class StateLoggerPlugin
     {
         if (!autoplay || quitting || clearingRequests) return false;
         if (File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
-        if (!f9Held && PhysicalF9(false))
-        {
-            f9Held = true;
-            f9UnityHeld = false;
-            return PauseAutomation("F9");
-        }
+        if (combatKey.StopBeforeInput(0x78)) return PauseAutomation("F9");
+        if (fullRun && runKey.StopBeforeInput(0x7a)) return PauseAutomation("F11");
         return true;
     }
 
@@ -118,9 +126,12 @@ public partial class StateLoggerPlugin
         if (quitting) return false;
         float now = Time.realtimeSinceStartup;
         Keyboard keyboard = Keyboard.current;
-        bool pressed = PressedF9(keyboard);
+        bool combatPress = combatKey.Pressed(keyboard, Key.F9, 0x78, autoplay);
+        bool runPress = runKey.Pressed(keyboard, Key.F11, 0x7a, fullRun);
+        bool pressed = combatPress || runPress;
         if (clearingRequests) return PauseAutomation(null);
-        if (pressed && autoplay) return PauseAutomation("F9");
+        if (combatPress && autoplay) return PauseAutomation("F9");
+        if (runPress && fullRun) return PauseAutomation("F11");
         if ((autoplay || pressed || now >= nextRequestCheck) &&
             File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
         if (RuntimeEnvironment.PanelOpen())
@@ -129,13 +140,18 @@ public partial class StateLoggerPlugin
             if (solver.Busy) solver.Cancel();
             return false;
         }
-        if (solver.Busy && (Time.timeScale == 0f || WhyHeroCannotAct() != null)) solver.Cancel();
+        if (solver.Busy)
+        {
+            lastSolverFrame = Time.frameCount;
+            if (Time.timeScale == 0f || WhyHeroCannotAct(true) != null) solver.Cancel();
+        }
         if (pressed && Application.isFocused && keyboard != null && !keyboard.ctrlKey.isPressed &&
             !keyboard.altKey.isPressed && !keyboard.shiftKey.isPressed)
         {
             if (File.Exists(StartRequest)) File.Delete(StartRequest);
             if (File.Exists(StopRequest)) return PauseAutomation("stop-cuda.request");
-            SetAutoplay(true, "F9");
+            if (combatPress) SetAutoplay(true, "F9");
+            else StartFullRun("F11");
         }
         else if (now >= nextRequestCheck)
         {
@@ -146,7 +162,7 @@ public partial class StateLoggerPlugin
                 SetAutoplay(true, "launcher");
             }
         }
-        return true;
+        return !fullRun || TickFullRun();
     }
 
     private void OnApplicationQuit()
@@ -157,6 +173,7 @@ public partial class StateLoggerPlugin
 
     private void SetAutoplay(bool enabled, string source)
     {
+        if (!enabled && fullRun) EndFullRun();
         bool changed = autoplay != enabled;
         if (!changed && enabled) return;
         if (enabled)
@@ -169,6 +186,8 @@ public partial class StateLoggerPlugin
             Application.runInBackground = previousRunInBackground;
         }
         solver.Cancel();
+        // A new session or a mode change invalidates prepared commands.
+        if (changed) ++combatEpoch;
         queuedTileTurn = null;
         pendingActionSource = null;
         pendingGroundPotion = null;
@@ -181,17 +200,19 @@ public partial class StateLoggerPlugin
     private void AdvanceContinuousPlay()
     {
         float now = Time.realtimeSinceStartup;
-        if (!autoplay || now < nextAutomaticAction || solver.Busy) return;
+        // A submitted command can change the board later in this frame.
+        if (!autoplay || lastSolverFrame == Time.frameCount || now < nextAutomaticAction || solver.Busy) return;
         // Recheck the board after the deferred turn has had a frame to start.
         if (queuedTileTurn == turn && unchecked((uint)(Time.frameCount - queuedTileFrame)) <= 1u) return;
         if (queuedTileTurn.HasValue) pendingActionSource = null;
         queuedTileTurn = null;
-        CombatManager combat = CombatManager.Instance;
-        bool resolving = Time.timeScale != 0f && combat != null && combat.CombatInProgress && combat.TurnInProgress;
-        nextAutomaticAction = now + (resolving ? 0.05f : 0.35f);
-        if (resolving) return;
-        // Leave room and map choices to the player.
-        if (!ReadyForCommand()) return;
+        if (ReadyCombat() == null) return;
+        if (!ReadyForCommand())
+        {
+            nextAutomaticAction = now + 0.04f;
+            return;
+        }
+        nextAutomaticAction = 0f;
         StartAnalysis();
     }
 }
