@@ -10,7 +10,15 @@
 
 [快速安裝](#快速安裝) · [操作](#操作) · [搜尋方式](#搜尋方式) · [技術與測試](docs/DEVELOPMENT.md) · [English](docs/ENGLISH.md)
 
-**[研究論文 · Research paper](https://github.com/yuanli19960805/sidestep-shogun/tree/main/paper)**　基於 GPU 加速的隨機回合制遊戲無傷戰鬥條件規劃
+**[研究論文 · Research papers](https://github.com/yuanli19960805/sidestep-shogun/tree/main/paper)**
+
+**v10.1.3 · 2026-12-29**　基於 GPU 加速的隨機回合制遊戲戰鬥策略最佳化
+
+*GPU-Accelerated Combat Strategy Optimization in Stochastic Turn-Based Games*
+
+[繁體中文 PDF（27 頁）](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-gpu-combat-optimization-v10.1.3-zh-TW.pdf) · [English PDF (28 pages)](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-gpu-combat-optimization-v10.1.3-en.pdf)
+
+**v10.0.1 · 2026-12-25**　基於 GPU 加速的隨機回合制遊戲無傷戰鬥條件規劃
 
 *GPU-Accelerated Conditional Planning for Damage-Free Combat in Stochastic Turn-Based Games*
 

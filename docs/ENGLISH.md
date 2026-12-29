@@ -6,7 +6,13 @@
 
 This community project targets the Windows x64 Steam release of *Shogun Showdown*. It needs an NVIDIA GPU and driver compatible with CUDA 12, Windows PowerShell 5.1 and the 64-bit .NET Framework C# compiler. The installer downloads its own embedded Python and NVRTC compiler. No training weights, Python setup, global CUDA Toolkit installation or cloud solver are required.
 
-**[Research paper](https://github.com/yuanli19960805/sidestep-shogun/tree/main/paper)** · *GPU-Accelerated Conditional Planning for Damage-Free Combat in Stochastic Turn-Based Games*
+**[Research papers](https://github.com/yuanli19960805/sidestep-shogun/tree/main/paper)**
+
+**v10.1.3 · 2026-12-29** · *GPU-Accelerated Combat Strategy Optimization in Stochastic Turn-Based Games*
+
+[English PDF (28 pages)](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-gpu-combat-optimization-v10.1.3-en.pdf) · [繁體中文 PDF（27 頁）](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-gpu-combat-optimization-v10.1.3-zh-TW.pdf)
+
+**v10.0.1 · 2026-12-25** · *GPU-Accelerated Conditional Planning for Damage-Free Combat in Stochastic Turn-Based Games*
 
 [Paper (PDF)](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-paper-en.pdf) · [Mathematical supplement (PDF)](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-math-supplement-en.pdf) · [Data and verification](https://github.com/yuanli19960805/sidestep-shogun/tree/main/paper) · [繁體中文](https://github.com/yuanli19960805/sidestep-shogun/blob/main/paper/sidestep-shogun-paper-zh-TW.pdf)
 
